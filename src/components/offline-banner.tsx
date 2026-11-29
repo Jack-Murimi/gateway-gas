@@ -49,9 +49,9 @@ export function OfflineBanner() {
   }
 
   return (
-    <div className="bg-amber-600 text-white text-xs font-black py-2 px-4 text-center flex items-center justify-center gap-2 shadow-sm animate-in slide-in-from-top-1">
+    <div className="bg-amber-700 text-white text-xs font-black py-2 px-4 text-center flex items-center justify-center gap-2 shadow-sm animate-in slide-in-from-top-1">
       <WifiOff className="w-4 h-4 shrink-0" />
-      <span>Network Offline — Working locally. Data will sync when connection returns.</span>
+      <span>Network Offline — Live POS sales require an internet connection to save.</span>
     </div>
   );
 }

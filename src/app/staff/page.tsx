@@ -7,6 +7,7 @@ import {
   Building2,
   CheckCircle2,
   IdCard,
+  Link2,
   Mail,
   MessageCircle,
   Phone,
@@ -14,15 +15,18 @@ import {
   Search,
   ShieldCheck,
   UserCheck,
+  UserPlus,
   Users,
   UserX,
   X,
 } from 'lucide-react';
 import { useStore } from '@/context/store-context';
 import { useToast } from '@/components/ui/toast';
+import { Button } from '@/components/ui/button';
 import { createClient } from '@/lib/supabase/client';
 import { displayKenyanPhone, normalizeKenyanPhone } from '@/lib/formatters';
 import { fieldClass, labelClass } from '@/components/pos/pos-ui';
+import { useModalDialog } from '@/components/pos/use-modal-dialog';
 import type { ApprovalStatus, StaffProfile, UserRole } from '@/types';
 
 const ROLE_META: Record<UserRole, { label: string; cls: string }> = {
@@ -47,7 +51,17 @@ function initialsOf(name?: string | null) {
 }
 
 export default function StaffManagementPage() {
-  const { currentUser, staffList, branches, orders, approveStaff, rejectStaff, refreshLiveData } = useStore();
+  const {
+    currentUser,
+    staffList,
+    branches,
+    orders,
+    approveStaff,
+    rejectStaff,
+    createUnlinkedRider,
+    linkRiderAccount,
+    refreshLiveData,
+  } = useStore();
   const { showSuccess, showError } = useToast();
 
   const [search, setSearch] = useState('');
@@ -56,7 +70,26 @@ export default function StaffManagementPage() {
   const [branchFilter, setBranchFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingRoles, setPendingRoles] = useState<Record<string, UserRole>>({});
+  const [linkSelections, setLinkSelections] = useState<Record<string, string>>({});
+  const [detailLinkTargetId, setDetailLinkTargetId] = useState('');
+  const [linkingId, setLinkingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const [showAddRider, setShowAddRider] = useState(false);
+  const [creatingRider, setCreatingRider] = useState(false);
+  const [newRiderForm, setNewRiderForm] = useState({
+    full_name: '',
+    phone: '',
+    vehicle_plate: '',
+    branch_id: '',
+    national_id: '',
+    email: '',
+    notes: '',
+  });
+  const addRiderRef = React.useRef<HTMLFormElement>(null);
+  useModalDialog(showAddRider, () => {
+    if (!creatingRider) setShowAddRider(false);
+  }, addRiderRef);
 
   const [form, setForm] = useState({
     full_name: '',
@@ -93,6 +126,43 @@ export default function StaffManagementPage() {
   const approvedStaff = useMemo(() => staffList.filter((s) => s.approval_status === 'approved'), [staffList]);
   const rejectedStaff = useMemo(() => staffList.filter((s) => s.approval_status === 'rejected'), [staffList]);
   const activeRiders = useMemo(() => approvedStaff.filter((s) => s.role === 'rider'), [approvedStaff]);
+  const unlinkedRiders = useMemo(
+    () => staffList.filter((s) => s.role === 'rider' && !s.auth_user_id),
+    [staffList],
+  );
+  const linkableAuthAccounts = useMemo(
+    () =>
+      staffList.filter(
+        (s) => Boolean(s.auth_user_id) && (s.approval_status === 'pending' || s.role === 'rider'),
+      ),
+    [staffList],
+  );
+
+  const suggestUnlinkedMatchId = (target: StaffProfile): string => {
+    const tPhone = target.phone ? normalizeKenyanPhone(target.phone) : '';
+    const tEmail = (target.email || '').trim().toLowerCase();
+    const tName = target.full_name.trim().toLowerCase();
+    const match = unlinkedRiders.find((u) => {
+      const uPhone = u.phone ? normalizeKenyanPhone(u.phone) : '';
+      if (tPhone && uPhone && tPhone === uPhone) return true;
+      if (tEmail && u.email && tEmail === u.email.trim().toLowerCase()) return true;
+      return Boolean(tName && u.full_name.trim().toLowerCase() === tName);
+    });
+    return match?.id || '';
+  };
+
+  const suggestAuthMatchId = (unlinked: StaffProfile): string => {
+    const uPhone = unlinked.phone ? normalizeKenyanPhone(unlinked.phone) : '';
+    const uEmail = (unlinked.email || '').trim().toLowerCase();
+    const uName = unlinked.full_name.trim().toLowerCase();
+    const match = linkableAuthAccounts.find((a) => {
+      const aPhone = a.phone ? normalizeKenyanPhone(a.phone) : '';
+      if (uPhone && aPhone && uPhone === aPhone) return true;
+      if (uEmail && a.email && uEmail === a.email.trim().toLowerCase()) return true;
+      return Boolean(uName && a.full_name.trim().toLowerCase() === uName);
+    });
+    return match?.id || '';
+  };
 
   const filteredStaff = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -132,6 +202,7 @@ export default function StaffManagementPage() {
       vehicle_plate: selected.vehicle_plate || '',
       notes: selected.notes || '',
     });
+    setDetailLinkTargetId(!selected.auth_user_id ? suggestAuthMatchId(selected) : '');
   }, [selected?.id, selected?.updated_at]);
 
   if (!currentUser || !['admin', 'director'].includes(currentUser.role) || currentUser.approval_status !== 'approved') {
@@ -167,6 +238,66 @@ export default function StaffManagementPage() {
       showSuccess(`${staff.full_name} access revoked.`);
     } catch (e) {
       showError(e instanceof Error ? e.message : 'Failed to suspend staff member.');
+    }
+  };
+
+  const handleCreateUnlinkedRider = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRiderForm.full_name.trim()) {
+      showError('Rider full name is required.');
+      return;
+    }
+    setCreatingRider(true);
+    try {
+      const createdId = await createUnlinkedRider({
+        full_name: newRiderForm.full_name,
+        phone: newRiderForm.phone,
+        vehicle_plate: newRiderForm.vehicle_plate,
+        branch_id: newRiderForm.branch_id || null,
+        national_id: newRiderForm.national_id,
+        email: newRiderForm.email,
+        notes: newRiderForm.notes,
+      });
+      setShowAddRider(false);
+      setNewRiderForm({
+        full_name: '',
+        phone: '',
+        vehicle_plate: '',
+        branch_id: '',
+        national_id: '',
+        email: '',
+        notes: '',
+      });
+      setSelectedId(createdId);
+      showSuccess('Rider added. You can assign orders now and link their login account once they sign up.');
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to create rider.');
+    } finally {
+      setCreatingRider(false);
+    }
+  };
+
+  const handleLinkRider = async (unlinkedId: string, authId: string) => {
+    const unlinked = staffList.find((s) => s.id === unlinkedId);
+    const authAcc = staffList.find((s) => s.id === authId);
+    if (!unlinked || !authAcc) return;
+    setLinkingId(unlinkedId);
+    try {
+      const res = await linkRiderAccount(unlinkedId, authId);
+      setSelectedId(res.linked_profile_id);
+      setLinkSelections((prev) => {
+        const next = { ...prev };
+        delete next[authId];
+        return next;
+      });
+      setDetailLinkTargetId('');
+      showSuccess(
+        `Linked ${unlinked.full_name} to ${authAcc.email || authAcc.full_name} (${res.orders_migrated} orders, ${res.bikes_migrated} bikes, ${res.expenses_migrated} expenses transferred).`,
+      );
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Failed to link rider account.');
+    } finally {
+      setLinkingId(null);
     }
   };
 
@@ -216,22 +347,32 @@ export default function StaffManagementPage() {
       {/* Compact Header */}
       <header className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-300 bg-white px-3 py-2">
         <div className="flex items-center gap-2">
-          <Users className="h-4 w-4 text-orange-600" />
+          <Users className="h-4 w-4 text-orange-700" aria-hidden="true" />
           <h1 className="text-sm font-bold text-slate-950">Staff & Roles</h1>
-          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700">
             {staffList.length} total
           </span>
         </div>
-        {pendingStaff.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {pendingStaff.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter(statusFilter === 'pending' ? 'all' : 'pending')}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md bg-amber-100 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-200 md:h-8 md:min-h-0"
+            >
+              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              {pendingStaff.length} pending approval{pendingStaff.length === 1 ? '' : 's'}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setStatusFilter(statusFilter === 'pending' ? 'all' : 'pending')}
-            className="inline-flex h-7 items-center gap-1.5 rounded bg-amber-100 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-200"
+            onClick={() => setShowAddRider(true)}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-md bg-orange-700 px-3 text-xs font-semibold text-white hover:bg-orange-800 md:h-8 md:min-h-0"
           >
-            <AlertCircle className="h-3.5 w-3.5" />
-            {pendingStaff.length} pending approval{pendingStaff.length === 1 ? '' : 's'}
+            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add rider (no account)
           </button>
-        )}
+        </div>
       </header>
 
       {/* KPI Cards */}
@@ -256,10 +397,10 @@ export default function StaffManagementPage() {
         </div>
 
         <div className="rounded-md border border-slate-300 bg-white p-3">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Active riders</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Active riders</p>
           <p className="mt-1 text-lg font-bold tabular-nums text-slate-950">{activeRiders.length}</p>
-          <p className="text-[11px] text-slate-500">
-            {activeRiders.filter((r) => r.vehicle_plate).length} with bike plates
+          <p className="text-[11px] text-slate-600">
+            {activeRiders.filter((r) => r.vehicle_plate).length} with bike plates · {unlinkedRiders.length} without login
           </p>
         </div>
 
@@ -279,52 +420,96 @@ export default function StaffManagementPage() {
             </h2>
           </div>
           <div className="divide-y divide-amber-100">
-            {pendingStaff.map((staff) => (
-              <div key={staff.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold text-slate-900">{staff.full_name}</span>
-                    {staff.vehicle_plate && (
-                      <span className="inline-flex items-center gap-1 rounded bg-orange-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-orange-800">
-                        <Bike className="h-3 w-3" /> {staff.vehicle_plate}
-                      </span>
+            {pendingStaff.map((staff) => {
+              const suggestedId = suggestUnlinkedMatchId(staff);
+              const selectedUnlinkedId = linkSelections[staff.id] ?? suggestedId;
+              const isMatchSuggested = Boolean(suggestedId && selectedUnlinkedId === suggestedId);
+
+              return (
+                <div key={staff.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900">{staff.full_name}</span>
+                      {staff.vehicle_plate && (
+                        <span className="inline-flex items-center gap-1 rounded bg-orange-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-orange-800">
+                          <Bike className="h-3 w-3" aria-hidden="true" /> {staff.vehicle_plate}
+                        </span>
+                      )}
+                      {isMatchSuggested && (
+                        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900">
+                          Existing rider match found
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                      <span>{staff.email || '—'}</span>
+                      {staff.phone && <span className="tabular-nums">{displayKenyanPhone(staff.phone)}</span>}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {unlinkedRiders.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          aria-label={`Link ${staff.full_name} to existing unlinked rider`}
+                          value={selectedUnlinkedId}
+                          onChange={(e) => setLinkSelections((prev) => ({ ...prev, [staff.id]: e.target.value }))}
+                          className="h-9 rounded border border-sky-300 bg-sky-50 px-2 text-xs font-semibold text-sky-950 outline-none focus:border-sky-600 md:h-8"
+                        >
+                          <option value="">New account (no link)</option>
+                          {unlinkedRiders.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              Link: {u.full_name}
+                              {u.vehicle_plate ? ` (${u.vehicle_plate})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {selectedUnlinkedId && (
+                          <button
+                            type="button"
+                            disabled={linkingId === selectedUnlinkedId}
+                            onClick={() => void handleLinkRider(selectedUnlinkedId, staff.id)}
+                            className="inline-flex h-9 items-center gap-1 rounded bg-sky-700 px-3 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50 md:h-8"
+                          >
+                            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            {linkingId === selectedUnlinkedId ? 'Linking…' : 'Link & Approve'}
+                          </button>
+                        )}
+                      </div>
                     )}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                    <span>{staff.email}</span>
-                    {staff.phone && <span className="tabular-nums">{displayKenyanPhone(staff.phone)}</span>}
+                    {!selectedUnlinkedId && (
+                      <>
+                        <select
+                          aria-label={`Assign role for ${staff.full_name}`}
+                          value={defaultPendingRole(staff)}
+                          onChange={(e) => setPendingRoles((prev) => ({ ...prev, [staff.id]: e.target.value as UserRole }))}
+                          className="h-9 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 outline-none focus:border-orange-500 md:h-8"
+                        >
+                          <option value="sales_rep">Sales Rep</option>
+                          <option value="operator">Operator</option>
+                          <option value="rider">Rider</option>
+                          <option value="director">Director</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickApprove(staff)}
+                          className="inline-flex h-9 items-center gap-1 rounded bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 md:h-8"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Approve
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleQuickReject(staff)}
+                      className="inline-flex h-9 items-center rounded border border-rose-300 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 md:h-8"
+                    >
+                      Reject
+                    </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    aria-label={`Assign role for ${staff.full_name}`}
-                    value={defaultPendingRole(staff)}
-                    onChange={(e) => setPendingRoles((prev) => ({ ...prev, [staff.id]: e.target.value as UserRole }))}
-                    className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 outline-none focus:border-orange-500"
-                  >
-                    <option value="sales_rep">Sales Rep</option>
-                    <option value="operator">Operator</option>
-                    <option value="rider">Rider</option>
-                    <option value="director">Director</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickApprove(staff)}
-                    className="inline-flex h-8 items-center gap-1 rounded bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Approve
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickReject(staff)}
-                    className="inline-flex h-8 items-center rounded border border-rose-300 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-                  >
-                    Reject
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -445,12 +630,19 @@ export default function StaffManagementPage() {
                       </td>
                       <td className="px-2.5 py-2.5">
                         <div className="font-semibold tabular-nums text-slate-800">{displayKenyanPhone(staff.phone)}</div>
-                        <div className="max-w-[180px] truncate text-[11px] text-slate-500">{staff.email}</div>
+                        <div className="max-w-[180px] truncate text-[11px] text-slate-600">
+                          {staff.email || 'No login account yet'}
+                        </div>
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-2.5">
                         <div className="flex flex-wrap items-center gap-1">
                           <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${roleStyle.cls}`}>{roleStyle.label}</span>
                           <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${statusStyle.cls}`}>{statusStyle.label}</span>
+                          {!staff.auth_user_id && (
+                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900">
+                              No account
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-2.5 text-slate-700">
@@ -503,9 +695,14 @@ export default function StaffManagementPage() {
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_META[selected.approval_status].cls}`}>
                       {STATUS_META[selected.approval_status].label}
                     </span>
+                    {!selected.auth_user_id && (
+                      <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900">
+                        No account
+                      </span>
+                    )}
                   </div>
-                  <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-slate-500">
-                    <Mail className="h-3 w-3 shrink-0" /> {selected.email}
+                  <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-slate-600">
+                    <Mail className="h-3 w-3 shrink-0" aria-hidden="true" /> {selected.email || 'No login account yet'}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
@@ -573,6 +770,7 @@ export default function StaffManagementPage() {
                     </label>
                     <select
                       value={form.role}
+                      disabled={!selected.auth_user_id}
                       onChange={(e) => setForm((prev) => ({ ...prev, role: e.target.value as UserRole }))}
                       className={fieldClass}
                     >
@@ -656,16 +854,235 @@ export default function StaffManagementPage() {
                   <button
                     type="submit"
                     disabled={saving}
-                    className="inline-flex h-8 items-center gap-1.5 rounded bg-orange-600 px-3 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+                    className="inline-flex h-9 items-center gap-1.5 rounded bg-orange-700 px-3 text-xs font-semibold text-white hover:bg-orange-800 disabled:opacity-50 md:h-8"
                   >
-                    <Save className="h-3.5 w-3.5" /> {saving ? 'Saving…' : 'Save details'}
+                    <Save className="h-3.5 w-3.5" aria-hidden="true" /> {saving ? 'Saving…' : 'Save details'}
                   </button>
                 </div>
               </form>
+
+              {!selected.auth_user_id && selected.role === 'rider' && (
+                <div className="border-t border-sky-200 bg-sky-50/70 p-3">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-sky-950">
+                    <Link2 className="h-4 w-4 text-sky-700" aria-hidden="true" />
+                    Link to Login Account
+                  </div>
+                  <p className="mb-2 text-[11px] text-slate-700">
+                    Once {selected.full_name} signs up, link their account to transfer all assigned deliveries, bikes,
+                    and expense records.
+                  </p>
+                  {linkableAuthAccounts.length === 0 ? (
+                    <p className="text-xs font-medium text-slate-600">No pending or rider login accounts available yet.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      <select
+                        aria-label={`Select login account to link with ${selected.full_name}`}
+                        value={detailLinkTargetId}
+                        onChange={(e) => setDetailLinkTargetId(e.target.value)}
+                        className={fieldClass}
+                      >
+                        <option value="">Select signed-up account…</option>
+                        {linkableAuthAccounts.map((acc) => (
+                          <option key={acc.id} value={acc.id}>
+                            {acc.full_name} ({acc.email || acc.phone || acc.id.slice(0, 6)}) — {acc.approval_status}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        type="button"
+                        size="md"
+                        className="w-full bg-sky-700 hover:bg-sky-800 border-sky-700"
+                        disabled={!detailLinkTargetId || linkingId === selected.id}
+                        isLoading={linkingId === selected.id}
+                        onClick={() => {
+                          const target = linkableAuthAccounts.find((a) => a.id === detailLinkTargetId);
+                          if (!target) return;
+                          if (
+                            !window.confirm(
+                              `Link ${selected.full_name} to ${target.email || target.full_name}? All orders, bikes, and expenses on this rider profile will transfer to their login account.`,
+                            )
+                          ) {
+                            return;
+                          }
+                          void handleLinkRider(selected.id, detailLinkTargetId);
+                        }}
+                      >
+                        <Link2 className="h-4 w-4" aria-hidden="true" />
+                        Link account
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </aside>
       </div>
+
+      {showAddRider && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creatingRider) setShowAddRider(false);
+          }}
+        >
+          <form
+            ref={addRiderRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-unlinked-rider-title"
+            tabIndex={-1}
+            onSubmit={(e) => void handleCreateUnlinkedRider(e)}
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-xl outline-none sm:rounded-2xl sm:p-5"
+          >
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+                <h2 id="add-unlinked-rider-title" className="text-lg font-bold text-slate-950">
+                  Add rider (without login account)
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Assign deliveries and bikes immediately, then link once the rider signs up.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close add rider modal"
+                onClick={() => setShowAddRider(false)}
+                disabled={creatingRider}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="new-rider-name" className={labelClass}>
+                  Full name *
+                </label>
+                <input
+                  id="new-rider-name"
+                  required
+                  className={fieldClass}
+                  value={newRiderForm.full_name}
+                  onChange={(e) => setNewRiderForm((prev) => ({ ...prev, full_name: e.target.value }))}
+                  placeholder="e.g. Peter Kamau"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="new-rider-phone" className={labelClass}>
+                    Phone number
+                  </label>
+                  <input
+                    id="new-rider-phone"
+                    type="tel"
+                    inputMode="tel"
+                    className={fieldClass}
+                    value={newRiderForm.phone}
+                    onChange={(e) => setNewRiderForm((prev) => ({ ...prev, phone: e.target.value }))}
+                    placeholder="0712 345 678"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="new-rider-plate" className={labelClass}>
+                    Motorbike plate
+                  </label>
+                  <input
+                    id="new-rider-plate"
+                    autoCapitalize="characters"
+                    className={`${fieldClass} font-mono uppercase`}
+                    value={newRiderForm.vehicle_plate}
+                    onChange={(e) => setNewRiderForm((prev) => ({ ...prev, vehicle_plate: e.target.value }))}
+                    placeholder="e.g. KMDX 412M"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="new-rider-branch" className={labelClass}>
+                    Home branch
+                  </label>
+                  <select
+                    id="new-rider-branch"
+                    className={fieldClass}
+                    value={newRiderForm.branch_id}
+                    onChange={(e) => setNewRiderForm((prev) => ({ ...prev, branch_id: e.target.value }))}
+                  >
+                    <option value="">Floating / All hubs</option>
+                    {branches
+                      .filter((b) => b.is_active)
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="new-rider-id" className={labelClass}>
+                    National ID
+                  </label>
+                  <input
+                    id="new-rider-id"
+                    inputMode="numeric"
+                    className={fieldClass}
+                    value={newRiderForm.national_id}
+                    onChange={(e) => setNewRiderForm((prev) => ({ ...prev, national_id: e.target.value }))}
+                    placeholder="Optional"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="new-rider-email" className={labelClass}>
+                  Expected email (optional, helps auto-match later)
+                </label>
+                <input
+                  id="new-rider-email"
+                  type="email"
+                  className={fieldClass}
+                  value={newRiderForm.email}
+                  onChange={(e) => setNewRiderForm((prev) => ({ ...prev, email: e.target.value }))}
+                  placeholder="Optional"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="new-rider-notes" className={labelClass}>
+                  Notes
+                </label>
+                <textarea
+                  id="new-rider-notes"
+                  rows={2}
+                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-base text-slate-900 outline-none focus:border-orange-600 md:text-xs"
+                  value={newRiderForm.notes}
+                  onChange={(e) => setNewRiderForm((prev) => ({ ...prev, notes: e.target.value }))}
+                  placeholder="Optional HR or bike notes"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1"
+                onClick={() => setShowAddRider(false)}
+                disabled={creatingRider}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" className="flex-1" isLoading={creatingRider} disabled={creatingRider}>
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                Create rider
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 }

@@ -289,7 +289,7 @@ export function Navbar() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="mobile-more-title"
-            className="relative max-h-[80vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-4 shadow-2xl"
+            className="relative max-h-[80dvh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-4 shadow-2xl"
           >
             <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-300" />
             <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3">

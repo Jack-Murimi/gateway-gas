@@ -2,25 +2,17 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import {
-  Ban,
-  CheckCircle2,
-  CreditCard,
-  Download,
-  Printer,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  X,
-} from 'lucide-react';
-import type { Branch, MpesaTransaction, Order, PaymentMethod, StaffProfile } from '@/types';
+import { Ban, CreditCard, Download, Pencil, Printer, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
+import type { Branch, Order, PaymentMethod, StaffProfile } from '@/types';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/ui/toast';
 import { formatKES } from '@/lib/formatters';
 import { buildSalesCsv } from '@/lib/finance';
-import { rankMpesaCandidates } from '@/lib/mpesa';
-import { fieldClass, labelClass, PAYMENT_METHODS } from './pos-ui';
+import { PAYMENT_METHODS } from './pos-ui';
 import { Skeleton } from '@/components/ui/skeleton';
+import { PosEditSaleModal } from './pos-edit-sale-modal';
+import { PosSettleSheet, type SettleOrderTarget } from './pos-settle-sheet';
+import { PosVoidSheet, type VoidOrderTarget } from './pos-void-sheet';
 
 type DatePreset = 'today' | 'yesterday' | 'last_7' | 'this_month' | 'custom';
 type StatusFilter = 'all' | 'paid' | 'unpaid' | 'cancelled';
@@ -49,6 +41,7 @@ interface Props {
 export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMutated }: Props) {
   const { showError, showSuccess } = useToast();
   const canVoid = ['admin', 'director', 'operator'].includes(currentUser.role);
+  const canEdit = ['admin', 'director'].includes(currentUser.role);
 
   const [preset, setPreset] = useState<DatePreset>('today');
   const [customStart, setCustomStart] = useState(todayISO);
@@ -57,15 +50,14 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
   const [search, setSearch] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
 
   const [orders, setOrders] = useState<DetailedSalesOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [settlingOrder, setSettlingOrder] = useState<DetailedSalesOrder | null>(null);
-  const [settleMethod, setSettleMethod] = useState<PaymentMethod>('mpesa');
-  const [settleRef, setSettleRef] = useState('');
-  const [settleMpesaId, setSettleMpesaId] = useState<string | null>(null);
-  const [unmatchedMpesa, setUnmatchedMpesa] = useState<MpesaTransaction[]>([]);
+  const [editingOrder, setEditingOrder] = useState<DetailedSalesOrder | null>(null);
+  const [settlingOrder, setSettlingOrder] = useState<SettleOrderTarget | null>(null);
+  const [voidingOrder, setVoidingOrder] = useState<VoidOrderTarget | null>(null);
   const [printOrder, setPrintOrder] = useState<DetailedSalesOrder | null>(null);
 
   const dateRange = useMemo(() => {
@@ -111,27 +103,6 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
     void loadOrders();
   }, [loadOrders]);
 
-  const loadUnmatchedMpesa = useCallback(async () => {
-    const supabase = createClient();
-    const { data } = await supabase
-      .from('mpesa_transactions')
-      .select('id, trans_id, trans_time, trans_amount, business_short_code, bill_ref_number, msisdn, payer_name, branch_id, status, created_at')
-      .eq('status', 'unmatched')
-      .order('trans_time', { ascending: false })
-      .limit(20);
-    if (data) {
-      setUnmatchedMpesa(
-        (data as any[]).map((r) => ({ ...r, trans_amount: Number(r.trans_amount || 0) })) as MpesaTransaction[],
-      );
-    }
-  }, []);
-
-  useEffect(() => {
-    if (settlingOrder && settleMethod === 'mpesa') {
-      void loadUnmatchedMpesa();
-    }
-  }, [settlingOrder, settleMethod, loadUnmatchedMpesa]);
-
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return orders;
@@ -172,44 +143,13 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
     return { billed, collected, unpaid, activeCount };
   }, [filteredOrders]);
 
-  const handleSettle = async () => {
-    if (!settlingOrder) return;
-    setBusyId(settlingOrder.id);
-    const supabase = createClient();
-    const { error } = settleMpesaId
-      ? await supabase.rpc('settle_customer_order', {
-          p_order_id: settlingOrder.id,
-          p_payment_method: settleMethod,
-          p_payment_reference: settleRef.trim() || null,
-          p_mpesa_transaction_id: settleMpesaId,
-        })
-      : await supabase.rpc('settle_customer_order', {
-          p_order_id: settlingOrder.id,
-          p_payment_method: settleMethod,
-          p_payment_reference: settleRef.trim() || null,
-        });
-    setBusyId(null);
-    if (error) {
-      showError(error.message);
-      return;
-    }
-    showSuccess('Receipt marked as paid.');
-    setSettlingOrder(null);
-    setSettleRef('');
-    setSettleMpesaId(null);
-    await Promise.all([loadOrders(), onMutated()]);
-  };
-
-  const handleVoid = async (order: DetailedSalesOrder) => {
+  const handleConfirmVoid = async (orderId: string, reason: string) => {
     if (!canVoid) return;
-    const reason = window.prompt(
-      `Reason for cancelling ${order.receipt_number || order.order_number}? Stock will be restored.`,
-    );
-    if (reason === null) return;
-    setBusyId(order.id);
+    setBusyId(orderId);
     try {
-      await onCancelOrder(order.id, reason);
+      await onCancelOrder(orderId, reason);
       showSuccess('Sale cancelled and stock restored.');
+      setVoidingOrder(null);
       await loadOrders();
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Failed to cancel sale.');
@@ -245,18 +185,11 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
     showSuccess(`Exported ${filteredOrders.length} sales to CSV.`);
   };
 
-  const mpesaCandidates = useMemo(
-    () =>
-      settlingOrder
-        ? rankMpesaCandidates(
-            unmatchedMpesa,
-            Number(settlingOrder.total_kes || 0),
-            settlingOrder.branch_id,
-            branches.find((b) => b.id === settlingOrder.branch_id)?.mpesa_shortcode,
-          )
-        : [],
-    [settlingOrder, unmatchedMpesa, branches],
-  );
+  const activeFilterCount =
+    (branchFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (methodFilter !== 'all' ? 1 : 0) +
+    (preset === 'custom' ? 1 : 0);
 
   return (
     <>
@@ -309,142 +242,308 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
       )}
 
       <div className="space-y-2.5 print:hidden">
-        {/* KPI Strip */}
-        <section className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {/* 3-card KPI Strip */}
+        <section className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="rounded-md border border-slate-300 bg-white p-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Billed Sales</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Billed Sales</p>
             <p className="mt-1 text-lg font-bold tabular-nums text-slate-950">{formatKES(stats.billed)}</p>
-            <p className="text-[11px] text-slate-500">{stats.activeCount} active tickets</p>
+            <p className="text-xs text-slate-600">{stats.activeCount} active tickets</p>
           </div>
           <div className="rounded-md border border-slate-300 bg-white p-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Collected (Paid)</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">Collected (Paid)</p>
             <p className="mt-1 text-lg font-bold tabular-nums text-emerald-700">{formatKES(stats.collected)}</p>
-            <p className="text-[11px] text-slate-500">Cash, M-Pesa & Bank</p>
+            <p className="text-xs text-slate-600">Cash, M-Pesa &amp; Bank</p>
           </div>
           <div className="rounded-md border border-slate-300 bg-white p-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-rose-700">Unpaid in Period</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-800">Unpaid in Period</p>
             <p className="mt-1 text-lg font-bold tabular-nums text-rose-700">{formatKES(stats.unpaid)}</p>
-            <p className="text-[11px] text-slate-500">Pending settlement</p>
-          </div>
-          <div className="rounded-md border border-slate-300 bg-white p-3">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Date Window</p>
-            <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
-              {dateRange.start === dateRange.end ? dateRange.start : `${dateRange.start} → ${dateRange.end}`}
-            </p>
-            <p className="text-[11px] text-slate-500">Live database query</p>
+            <p className="text-xs text-slate-600">Pending settlement</p>
           </div>
         </section>
 
         {/* Filter Bar */}
-        <section className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-300 bg-white p-2">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Receipt #, ticket, customer, phone, LPO, ref…"
-              className="h-8 w-full rounded border border-slate-300 bg-white pl-8 pr-7 text-xs text-slate-900 outline-none focus:border-orange-500"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                className="absolute right-1 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+        <section className="space-y-2 rounded-md border border-slate-300 bg-white p-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="relative min-w-[180px] flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+              <input
+                aria-label="Search sales history"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Receipt #, ticket, customer, phone…"
+                className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-8 pr-10 text-base text-slate-900 outline-none focus:border-orange-600 md:h-9 md:min-h-0 md:text-xs"
+              />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearch('')}
+                  className="absolute right-1 top-1/2 grid min-h-[36px] min-w-[36px] -translate-y-1/2 place-items-center rounded text-slate-600 hover:bg-slate-100 md:h-7 md:w-7 md:min-h-0 md:min-w-0"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <select
+              aria-label="Date range"
+              value={preset}
+              onChange={(e) => setPreset(e.target.value as DatePreset)}
+              className="min-h-[44px] rounded-md border border-slate-300 bg-white px-2.5 text-base font-semibold text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
+            >
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="last_7">Last 7 days</option>
+              <option value="this_month">This month</option>
+              <option value="custom">Custom range</option>
+            </select>
+
+            <button
+              type="button"
+              aria-expanded={showFilters}
+              onClick={() => setShowFilters((v) => !v)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 md:hidden"
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              Filters
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-orange-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              aria-label="Refresh sales history"
+              onClick={() => void loadOrders()}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 md:h-9 md:min-h-0 md:min-w-0"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" />
+            </button>
           </div>
 
-          <select
-            value={preset}
-            onChange={(e) => setPreset(e.target.value as DatePreset)}
-            className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 outline-none"
+          <div
+            className={`${
+              showFilters || preset === 'custom' ? 'flex flex-wrap items-center gap-1.5 pt-1' : 'hidden'
+            } md:flex md:flex-wrap md:items-center md:gap-1.5`}
           >
-            <option value="today">Today</option>
-            <option value="yesterday">Yesterday</option>
-            <option value="last_7">Last 7 days</option>
-            <option value="this_month">This month</option>
-            <option value="custom">Custom range</option>
-          </select>
+            {preset === 'custom' && (
+              <>
+                <input
+                  type="date"
+                  aria-label="Start date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="min-h-[44px] rounded-md border border-slate-300 bg-white px-2.5 text-base text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
+                />
+                <input
+                  type="date"
+                  aria-label="End date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="min-h-[44px] rounded-md border border-slate-300 bg-white px-2.5 text-base text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
+                />
+              </>
+            )}
 
-          {preset === 'custom' && (
-            <>
-              <input
-                type="date"
-                value={customStart}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-700 outline-none"
-              />
-              <input
-                type="date"
-                value={customEnd}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-700 outline-none"
-              />
-            </>
-          )}
+            <select
+              aria-label="Filter by branch"
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="min-h-[44px] rounded-md border border-slate-300 bg-white px-2.5 text-base font-semibold text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
+            >
+              <option value="all">All branches</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
 
-          <select
-            value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 outline-none"
-          >
-            <option value="all">All branches</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+              className="min-h-[44px] rounded-md border border-slate-300 bg-white px-2.5 text-base font-semibold text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
+            >
+              <option value="all">All statuses</option>
+              <option value="paid">Paid</option>
+              <option value="unpaid">Unpaid</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-            className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 outline-none"
-          >
-            <option value="all">All statuses</option>
-            <option value="paid">Paid</option>
-            <option value="unpaid">Unpaid</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
+            <select
+              aria-label="Filter by payment method"
+              value={methodFilter}
+              onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
+              className="min-h-[44px] rounded-md border border-slate-300 bg-white px-2.5 text-base font-semibold text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
+            >
+              <option value="all">All methods</option>
+              {PAYMENT_METHODS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
 
-          <select
-            value={methodFilter}
-            onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
-            className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 outline-none"
-          >
-            <option value="all">All methods</option>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={() => void loadOrders()}
-            className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5" /> CSV
-          </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 md:h-9 md:min-h-0"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" /> CSV
+            </button>
+          </div>
         </section>
 
-        {/* Table */}
-        <section className="overflow-hidden rounded-md border border-slate-300 bg-white">
+        {/* Mobile Stacked Cards (< md) */}
+        <section className="space-y-2 md:hidden" aria-label="Sales receipts list">
+          {loading &&
+            Array.from({ length: 4 }).map((_, i) => (
+              <div key={`msk-${i}`} className="space-y-2 rounded-md border border-slate-300 bg-white p-3">
+                <Skeleton className="h-4 w-36 rounded" />
+                <Skeleton className="h-4 w-48 rounded" />
+                <Skeleton className="h-9 w-full rounded" />
+              </div>
+            ))}
+
+          {!loading &&
+            filteredOrders.map((order) => {
+              const branchName = pick(order.branch_ref)?.name || '—';
+              const cancelled = order.delivery_status === 'cancelled';
+              const unpaid = !cancelled && order.payment_status !== 'paid';
+
+              return (
+                <article
+                  key={order.id}
+                  className={`rounded-md border p-3 ${
+                    cancelled
+                      ? 'border-slate-200 bg-slate-50 text-slate-500'
+                      : unpaid
+                        ? 'border-rose-200 bg-rose-50/40'
+                        : 'border-slate-300 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`font-mono text-sm font-bold text-slate-950 ${cancelled ? 'line-through' : ''}`}>
+                          #{order.receipt_number || order.order_number}
+                        </span>
+                        {cancelled ? (
+                          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                            Cancelled
+                          </span>
+                        ) : unpaid ? (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">
+                            Unpaid
+                          </span>
+                        ) : (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-emerald-800">
+                            Paid · {order.payment_method}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        {new Date(order.created_at).toLocaleString('en-KE', {
+                          dateStyle: 'short',
+                          timeStyle: 'short',
+                        })}{' '}
+                        · {branchName}
+                      </p>
+                    </div>
+                    <p className={`shrink-0 text-base font-bold tabular-nums text-slate-950 ${cancelled ? 'line-through' : ''}`}>
+                      {formatKES(order.total_kes)}
+                    </p>
+                  </div>
+
+                  <div className="mt-2 border-t border-slate-200/80 pt-2 text-xs">
+                    <p className="font-semibold text-slate-900">
+                      {order.customer_id ? (
+                        <Link href={`/customers/${order.customer_id}`} className="hover:text-orange-700 hover:underline">
+                          {order.customer_name}
+                        </Link>
+                      ) : (
+                        order.customer_name
+                      )}{' '}
+                      <span className="font-normal text-slate-600">
+                        ({order.is_pos_walkin ? 'Walk-in' : `Delivery · ${order.delivery_estate || ''}`})
+                      </span>
+                    </p>
+                    <div className="mt-1 space-y-0.5 text-slate-700">
+                      {(order.items || []).map((it) => (
+                        <p key={it.id}>
+                          <strong>{it.quantity}×</strong> {it.outgoing_brand}
+                          {it.cylinder_size_kg ? ` ${it.cylinder_size_kg}kg` : ''} ({it.order_type})
+                        </p>
+                      ))}
+                    </div>
+                    {order.payment_reference && (
+                      <p className="mt-1 truncate font-mono text-[11px] text-slate-600">Ref: {order.payment_reference}</p>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePrint(order)}
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      <Printer className="h-4 w-4" aria-hidden="true" />
+                      Print
+                    </button>
+                    {canEdit && !cancelled && (
+                      <button
+                        type="button"
+                        disabled={busyId === order.id}
+                        onClick={() => setEditingOrder(order)}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                        Edit
+                      </button>
+                    )}
+                    {unpaid && (
+                      <button
+                        type="button"
+                        disabled={busyId === order.id}
+                        onClick={() => setSettlingOrder(order)}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        <CreditCard className="h-4 w-4" aria-hidden="true" />
+                        Settle
+                      </button>
+                    )}
+                    {canVoid && !cancelled && (
+                      <button
+                        type="button"
+                        disabled={busyId === order.id}
+                        onClick={() => setVoidingOrder(order)}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <Ban className="h-4 w-4" aria-hidden="true" />
+                        Void
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+
+          {!loading && filteredOrders.length === 0 && (
+            <div className="rounded-md border border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-600">
+              No sales found for the selected filters.
+            </div>
+          )}
+        </section>
+
+        {/* Desktop Table (>= md) */}
+        <section className="hidden overflow-hidden rounded-md border border-slate-300 bg-white md:block">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-300 bg-slate-100 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                <tr className="border-b border-slate-300 bg-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-700">
                   <th className="px-2.5 py-2">When</th>
                   <th className="px-2 py-2">Receipt / Ticket</th>
                   <th className="px-2 py-2">Customer</th>
@@ -475,215 +574,142 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
                     const branchName = pick(order.branch_ref)?.name || '—';
                     const cancelled = order.delivery_status === 'cancelled';
                     const unpaid = !cancelled && order.payment_status !== 'paid';
-                    const isSettling = settlingOrder?.id === order.id;
 
                     return (
-                      <React.Fragment key={order.id}>
-                        <tr
-                          className={
-                            cancelled
-                              ? 'bg-slate-50/80 text-slate-400 line-through'
-                              : unpaid
-                                ? 'bg-rose-50/35'
-                                : 'odd:bg-white even:bg-slate-50/40'
-                          }
-                        >
-                          <td className="whitespace-nowrap px-2.5 py-2 tabular-nums text-slate-600">
-                            {new Date(order.created_at).toLocaleString('en-KE', {
-                              dateStyle: 'short',
-                              timeStyle: 'short',
-                            })}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2">
-                            <div className="font-mono font-bold text-slate-900">
-                              {order.receipt_number || order.order_number}
+                      <tr
+                        key={order.id}
+                        className={
+                          cancelled
+                            ? 'bg-slate-50/80 text-slate-500 line-through'
+                            : unpaid
+                              ? 'bg-rose-50/35'
+                              : 'odd:bg-white even:bg-slate-50/40'
+                        }
+                      >
+                        <td className="whitespace-nowrap px-2.5 py-2 tabular-nums text-slate-700">
+                          {new Date(order.created_at).toLocaleString('en-KE', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-2">
+                          <div className="font-mono font-bold text-slate-900">
+                            {order.receipt_number || order.order_number}
+                          </div>
+                          {order.receipt_number && (
+                            <div className="text-[11px] text-slate-600">{order.order_number}</div>
+                          )}
+                          {order.lpo_number && (
+                            <div className="text-[11px] font-semibold text-indigo-700">LPO: {order.lpo_number}</div>
+                          )}
+                        </td>
+                        <td className="px-2 py-2">
+                          {order.customer_id ? (
+                            <Link
+                              href={`/customers/${order.customer_id}`}
+                              className="font-semibold text-slate-900 hover:text-orange-700 hover:underline"
+                            >
+                              {order.customer_name}
+                            </Link>
+                          ) : (
+                            <span className="font-semibold text-slate-900">{order.customer_name}</span>
+                          )}
+                          <div className="text-[11px] text-slate-600">
+                            {order.is_pos_walkin ? 'Walk-in' : `Delivery · ${order.delivery_estate || ''}`}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-2 font-medium text-slate-700">{branchName}</td>
+                        <td className="px-2 py-2">
+                          {(order.items || []).map((it) => (
+                            <div key={it.id} className="text-slate-800">
+                              <strong>{it.quantity}×</strong> {it.outgoing_brand}
+                              {it.cylinder_size_kg ? ` ${it.cylinder_size_kg}kg` : ''}{' '}
+                              <span className="text-[11px] uppercase text-slate-600">({it.order_type})</span>
                             </div>
-                            {order.receipt_number && (
-                              <div className="text-[10px] text-slate-400">{order.order_number}</div>
-                            )}
-                            {order.lpo_number && (
-                              <div className="text-[10px] font-semibold text-indigo-700">
-                                LPO: {order.lpo_number}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-2 py-2">
-                            {order.customer_id ? (
-                              <Link
-                                href={`/customers/${order.customer_id}`}
-                                className="font-semibold text-slate-900 hover:text-orange-700 hover:underline"
-                              >
-                                {order.customer_name}
-                              </Link>
-                            ) : (
-                              <span className="font-semibold text-slate-900">{order.customer_name}</span>
-                            )}
-                            <div className="text-[10px] text-slate-500">
-                              {order.is_pos_walkin ? 'Walk-in' : `Delivery · ${order.delivery_estate || ''}`}
+                          ))}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-2">
+                          {cancelled ? (
+                            <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                              Cancelled
+                            </span>
+                          ) : unpaid ? (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">
+                              Unpaid
+                            </span>
+                          ) : (
+                            <div>
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-emerald-800">
+                                Paid · {order.payment_method}
+                              </span>
+                              {order.payment_reference && (
+                                <div
+                                  className="mt-0.5 max-w-[140px] truncate font-mono text-[11px] text-slate-600"
+                                  title={order.payment_reference}
+                                >
+                                  {order.payment_reference}
+                                </div>
+                              )}
                             </div>
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2 font-medium text-slate-700">{branchName}</td>
-                          <td className="px-2 py-2">
-                            {(order.items || []).map((it) => (
-                              <div key={it.id} className="text-slate-800">
-                                <strong>{it.quantity}×</strong> {it.outgoing_brand}
-                                {it.cylinder_size_kg ? ` ${it.cylinder_size_kg}kg` : ''}{' '}
-                                <span className="text-[10px] uppercase text-slate-500">({it.order_type})</span>
-                              </div>
-                            ))}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2">
-                            {cancelled ? (
-                              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                Cancelled
-                              </span>
-                            ) : unpaid ? (
-                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
-                                Unpaid
-                              </span>
-                            ) : (
-                              <div>
-                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-800">
-                                  Paid · {order.payment_method}
-                                </span>
-                                {order.payment_reference && (
-                                  <div className="mt-0.5 max-w-[140px] truncate font-mono text-[10px] text-slate-500" title={order.payment_reference}>
-                                    {order.payment_reference}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2 text-right font-bold tabular-nums text-slate-900">
-                            {formatKES(order.total_kes)}
-                          </td>
-                          <td className="whitespace-nowrap px-2.5 py-2 text-right">
-                            <div className="inline-flex items-center gap-1">
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-2 text-right font-bold tabular-nums text-slate-950">
+                          {formatKES(order.total_kes)}
+                        </td>
+                        <td className="whitespace-nowrap px-2.5 py-2 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Print receipt"
+                              onClick={() => handlePrint(order)}
+                              title="Print receipt"
+                              className="grid h-8 w-8 place-items-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                            >
+                              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                            {canEdit && !cancelled && (
                               <button
                                 type="button"
-                                onClick={() => handlePrint(order)}
-                                title="Print receipt"
-                                className="grid h-7 w-7 place-items-center rounded border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                                aria-label="Edit sale"
+                                disabled={busyId === order.id}
+                                onClick={() => setEditingOrder(order)}
+                                title="Edit sale"
+                                className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                               >
-                                <Printer className="h-3.5 w-3.5" />
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
                               </button>
-                              {unpaid && (
-                                <button
-                                  type="button"
-                                  disabled={busyId === order.id}
-                                  onClick={() => {
-                                    setSettlingOrder(isSettling ? null : order);
-                                    setSettleMethod('mpesa');
-                                    setSettleRef('');
-                                    setSettleMpesaId(null);
-                                  }}
-                                  className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                >
-                                  <CreditCard className="h-3 w-3" /> Settle
-                                </button>
-                              )}
-                              {canVoid && !cancelled && (
-                                <button
-                                  type="button"
-                                  disabled={busyId === order.id}
-                                  onClick={() => void handleVoid(order)}
-                                  title="Cancel sale & restore stock"
-                                  className="inline-flex h-7 items-center gap-1 rounded border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
-                                >
-                                  <Ban className="h-3 w-3" /> Void
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-
-                        {isSettling && (
-                          <tr className="bg-emerald-50/70">
-                            <td colSpan={8} className="px-3 py-2.5">
-                              <div className="space-y-2">
-                                <div className="flex flex-wrap items-end justify-end gap-2">
-                                  <div>
-                                    <label className={labelClass}>Method</label>
-                                    <select
-                                      value={settleMethod}
-                                      onChange={(e) => {
-                                        setSettleMethod(e.target.value as PaymentMethod);
-                                        setSettleMpesaId(null);
-                                      }}
-                                      className={fieldClass}
-                                    >
-                                      {PAYMENT_METHODS.map((m) => (
-                                        <option key={m.value} value={m.value}>
-                                          {m.label}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                  <div className="min-w-[200px]">
-                                    <label className={labelClass}>
-                                      Reference {settleMpesaId ? '· Verified Till' : '(optional)'}
-                                    </label>
-                                    <input
-                                      value={settleRef}
-                                      onChange={(e) => {
-                                        setSettleRef(e.target.value.toUpperCase());
-                                        setSettleMpesaId(null);
-                                      }}
-                                      placeholder="M-Pesa / Bank / Cheque ref"
-                                      className={fieldClass}
-                                    />
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setSettlingOrder(null)}
-                                    className="h-8 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-600"
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busyId === order.id}
-                                    onClick={() => void handleSettle()}
-                                    className="inline-flex h-8 items-center gap-1 rounded bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirm paid ({formatKES(order.total_kes)})
-                                  </button>
-                                </div>
-                                {settleMethod === 'mpesa' && mpesaCandidates.length > 0 && (
-                                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-900">
-                                      <ShieldCheck className="h-3.5 w-3.5" /> Match till receipt:
-                                    </span>
-                                    {mpesaCandidates.slice(0, 4).map((tx) => (
-                                      <button
-                                        key={tx.id}
-                                        type="button"
-                                        onClick={() => {
-                                          setSettleMpesaId(tx.id);
-                                          setSettleRef(tx.trans_id);
-                                        }}
-                                        className={`rounded border px-2 py-1 text-[11px] font-semibold ${
-                                          settleMpesaId === tx.id
-                                            ? 'border-emerald-600 bg-emerald-200 text-emerald-950'
-                                            : 'border-emerald-300 bg-white text-slate-800 hover:bg-emerald-50'
-                                        }`}
-                                      >
-                                        <span className="font-mono">{tx.trans_id}</span> · {formatKES(tx.trans_amount)}
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
+                            )}
+                            {unpaid && (
+                              <button
+                                type="button"
+                                disabled={busyId === order.id}
+                                onClick={() => setSettlingOrder(order)}
+                                className="inline-flex h-8 items-center gap-1 rounded bg-emerald-700 px-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                <CreditCard className="h-3.5 w-3.5" aria-hidden="true" /> Settle
+                              </button>
+                            )}
+                            {canVoid && !cancelled && (
+                              <button
+                                type="button"
+                                aria-label="Void sale"
+                                disabled={busyId === order.id}
+                                onClick={() => setVoidingOrder(order)}
+                                title="Cancel sale & restore stock"
+                                className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                              >
+                                <Ban className="h-3.5 w-3.5" aria-hidden="true" /> Void
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
                     );
                   })}
 
                 {!loading && filteredOrders.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-3 py-10 text-center text-slate-500">
+                    <td colSpan={8} className="px-3 py-10 text-center text-slate-600">
                       No sales found for the selected filters.
                     </td>
                   </tr>
@@ -693,6 +719,30 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
           </div>
         </section>
       </div>
+
+      <PosEditSaleModal
+        order={editingOrder}
+        onClose={() => setEditingOrder(null)}
+        onSaved={async () => {
+          await Promise.all([loadOrders(), onMutated()]);
+        }}
+      />
+
+      <PosSettleSheet
+        order={settlingOrder}
+        branches={branches}
+        onClose={() => setSettlingOrder(null)}
+        onSettled={async () => {
+          await Promise.all([loadOrders(), onMutated()]);
+        }}
+      />
+
+      <PosVoidSheet
+        order={voidingOrder}
+        busy={Boolean(voidingOrder && busyId === voidingOrder.id)}
+        onClose={() => setVoidingOrder(null)}
+        onConfirm={handleConfirmVoid}
+      />
     </>
   );
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, Clock, Receipt, ShoppingCart } from 'lucide-react';
 import { useStore } from '@/context/store-context';
 import { useToast } from '@/components/ui/toast';
-import { PosWorkspace, type PosSaleSubmission } from '@/components/pos/pos-workspace';
+import { PosWorkspace, type CompletedSaleSummary, type PosSaleSubmission } from '@/components/pos/pos-workspace';
 import { SalesHistoryPanel } from '@/components/pos/sales-history-panel';
 import { UnpaidInvoicesPanel } from '@/components/pos/unpaid-invoices-panel';
 
@@ -26,7 +26,8 @@ export default function SalesPage() {
   const { showError, showSuccess } = useToast();
   const [tab, setTab] = useState<SalesTab>('pos');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [completedOrderNumber, setCompletedOrderNumber] = useState<string | null>(null);
+  const [completedSale, setCompletedSale] = useState<CompletedSaleSummary | null>(null);
+  const [cartUnits, setCartUnits] = useState(0);
 
   useEffect(() => {
     const param = new URLSearchParams(window.location.search).get('tab');
@@ -39,7 +40,7 @@ export default function SalesPage() {
     return (
       <div className="mx-auto max-w-md space-y-4 px-4 py-16 text-center">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-red-100 text-red-600">
-          <AlertCircle className="h-9 w-9" />
+          <AlertCircle className="h-9 w-9" aria-hidden="true" />
         </div>
         <h1 className="text-2xl font-black text-slate-900">Access restricted</h1>
         <p className="text-sm text-slate-600">POS cashiering is reserved for authorized station staff.</p>
@@ -47,11 +48,28 @@ export default function SalesPage() {
     );
   }
 
-  const handleSubmit = async (sale: PosSaleSubmission) => {
+  const handleSubmit = async (
+    sale: PosSaleSubmission,
+    meta: { paidKes: number; changeKes: number; branchName: string; summaryItems: CompletedSaleSummary['items'] },
+  ) => {
     setIsSubmitting(true);
     try {
       const order = await createOrder(sale);
-      setCompletedOrderNumber(order.order_number);
+      setCompletedSale({
+        orderNumber: order.order_number,
+        receiptNumber: sale.receipt_number,
+        totalKes: Number(order.total_kes || 0),
+        paidKes: meta.paidKes,
+        changeKes: meta.changeKes,
+        paymentMethod: sale.payment_method,
+        paymentStatus: sale.payment_status,
+        paymentReference: sale.payment_reference,
+        customerName: sale.customer_name,
+        customerPhone: sale.customer_phone,
+        branchName: meta.branchName,
+        createdAt: order.created_at || sale.created_at,
+        items: meta.summaryItems,
+      });
       showSuccess(`Sale completed! Ticket #${order.order_number}`);
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Failed to complete sale.');
@@ -60,8 +78,8 @@ export default function SalesPage() {
     }
   };
 
-  const tabs: Array<{ id: SalesTab; label: string; icon: React.ElementType }> = [
-    { id: 'pos', label: 'New Sale', icon: ShoppingCart },
+  const tabs: Array<{ id: SalesTab; label: string; icon: React.ElementType; badge?: number }> = [
+    { id: 'pos', label: 'New Sale', icon: ShoppingCart, badge: cartUnits > 0 ? cartUnits : undefined },
     { id: 'history', label: 'Receipts & History', icon: Receipt },
     { id: 'unpaid', label: 'Unpaid Invoices', icon: Clock },
   ];
@@ -69,23 +87,35 @@ export default function SalesPage() {
   return (
     <div className="mx-auto w-full max-w-[1440px]">
       <div className="px-2 pt-2 sm:px-4 lg:px-5 print:hidden">
-        <header className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-300 bg-white px-2.5 py-1.5">
-          <div className="flex flex-wrap items-center gap-3">
+        <header className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-300 bg-white px-2.5 py-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
             <h1 className="text-sm font-bold text-slate-950">Sales &amp; POS</h1>
-            <nav aria-label="Sales navigation" className="flex gap-0.5 overflow-x-auto rounded bg-slate-100 p-0.5">
+            <nav
+              role="tablist"
+              aria-label="Sales navigation"
+              className="flex gap-1 overflow-x-auto rounded-md bg-slate-100 p-1 md:p-0.5"
+            >
               {tabs.map((item) => {
                 const Icon = item.icon;
+                const active = tab === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    role="tab"
+                    aria-selected={active}
                     onClick={() => setTab(item.id)}
-                    className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-2.5 text-xs font-semibold transition ${
-                      tab === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded px-3 text-xs font-semibold transition md:h-8 md:min-h-0 md:px-2.5 ${
+                      active ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-700 hover:text-slate-950'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    {item.label}
+                    <span>{item.label}</span>
+                    {item.badge !== undefined && (
+                      <span className="rounded-full bg-orange-700 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+                        {item.badge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -94,7 +124,7 @@ export default function SalesPage() {
         </header>
       </div>
 
-      {tab === 'pos' && (
+      <div className={tab === 'pos' ? 'block' : 'hidden'}>
         <PosWorkspace
           branches={branches}
           products={products}
@@ -105,13 +135,14 @@ export default function SalesPage() {
           createCustomer={createCustomer}
           onSubmit={handleSubmit}
           isSubmitting={isSubmitting}
-          completedOrderNumber={completedOrderNumber}
-          onStartNextSale={() => setCompletedOrderNumber(null)}
+          completedSale={completedSale}
+          onStartNextSale={() => setCompletedSale(null)}
+          onCartCountChange={setCartUnits}
         />
-      )}
+      </div>
 
       {tab === 'history' && (
-        <div className="px-2 pb-24 pt-2 sm:px-4 lg:px-5">
+        <div className="px-2 pb-28 pt-2 sm:px-4 lg:px-5">
           <SalesHistoryPanel
             branches={branches}
             currentUser={currentUser}
@@ -122,7 +153,7 @@ export default function SalesPage() {
       )}
 
       {tab === 'unpaid' && (
-        <div className="px-2 pb-24 pt-2 sm:px-4 lg:px-5">
+        <div className="px-2 pb-28 pt-2 sm:px-4 lg:px-5">
           <UnpaidInvoicesPanel branches={branches} onMutated={refreshLiveData} />
         </div>
       )}

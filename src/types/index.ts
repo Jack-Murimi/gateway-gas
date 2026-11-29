@@ -66,7 +66,7 @@ export interface Branch {
   is_active: boolean; mpesa_shortcode?: string | null; stock_cutoff_at?: string | null; created_at?: string;
 }
 export interface StaffProfile {
-  id: string; email: string; full_name: string; phone?: string | null; role: UserRole;
+  id: string; auth_user_id?: string | null; email?: string | null; full_name: string; phone?: string | null; role: UserRole;
   approval_status: ApprovalStatus; vehicle_plate?: string | null; avatar_url?: string | null;
   branch_id?: string | null; national_id?: string | null; notes?: string | null;
   created_at?: string; updated_at?: string;

@@ -22,6 +22,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
 import { setDemoSessionCookies, clearDemoSessionCookies } from '@/lib/demo-mode';
+import { normalizeKenyanPhone } from '@/lib/formatters';
 import { clearCustomerCache, prepareCustomerCache, readCachedCustomers, syncCustomerCache, upsertCachedCustomer, patchCachedCustomer } from '@/lib/customer-cache';
 
 interface CreateOrderParams {
@@ -56,6 +57,28 @@ interface CreateOrderParams {
   }>;
 }
 
+export interface UpdateOrderParams extends Omit<CreateOrderParams, 'client_request_id'> {
+  order_id: string;
+  created_at: string;
+}
+
+export interface CreateUnlinkedRiderParams {
+  full_name: string;
+  phone?: string;
+  vehicle_plate?: string;
+  branch_id?: string | null;
+  national_id?: string;
+  notes?: string;
+  email?: string;
+}
+
+export interface LinkRiderAccountResult {
+  linked_profile_id: string;
+  orders_migrated: number;
+  bikes_migrated: number;
+  expenses_migrated: number;
+}
+
 interface StoreContextType {
   currentUser: StaffProfile | null;
   setCurrentUser: (user: StaffProfile | null) => void;
@@ -76,7 +99,10 @@ interface StoreContextType {
   approveStaff: (staffId: string, role: UserRole) => Promise<void>;
   rejectStaff: (staffId: string) => Promise<void>;
   createOrder: (params: CreateOrderParams) => Promise<Order>;
+  updateOrder: (params: UpdateOrderParams) => Promise<Order>;
   cancelOrder: (orderId: string, reason?: string) => Promise<void>;
+  createUnlinkedRider: (params: CreateUnlinkedRiderParams) => Promise<string>;
+  linkRiderAccount: (unlinkedProfileId: string, authProfileId: string) => Promise<LinkRiderAccountResult>;
   createCustomer: (name: string, phone: string, estate: string, specificAddress?: string) => Promise<Customer>;
   updateCustomer: (customerId: string, name: string) => Promise<void>;
   setCustomerActive: (customerId: string, isActive: boolean) => Promise<void>;
@@ -121,7 +147,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const mapProfile = (profile: any): StaffProfile => ({
     id: profile.id,
-    email: profile.email,
+    auth_user_id: profile.auth_user_id ?? null,
+    email: profile.email ?? null,
     full_name: profile.full_name,
     phone: profile.phone ?? null,
     role: profile.role,
@@ -464,6 +491,98 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       throw new Error('Sale recorded, but could not reload order details.');
     }
     return refreshed as Order;
+  };
+
+  const updateOrder = async (params: UpdateOrderParams): Promise<Order> => {
+    const supabase = createClient();
+
+    const p_order = {
+      customer_id: params.customer_id || null,
+      branch_id: params.branch_id,
+      is_pos_walkin: params.is_pos_walkin,
+      rider_ids: params.rider_ids || [],
+      vehicle_plate: params.vehicle_plate || null,
+      receipt_number: params.receipt_number || null,
+      lpo_number: params.lpo_number || null,
+      sale_comment: params.sale_comment || null,
+      customer_name: params.customer_name,
+      customer_phone: params.customer_phone,
+      delivery_estate: params.delivery_estate || null,
+      delivery_address: params.delivery_address || null,
+      payment_method: params.payment_method,
+      payment_status: params.payment_status,
+      payment_reference: params.payment_reference || null,
+      mpesa_transaction_id: params.mpesa_transaction_id || null,
+      delivery_fee_kes: params.delivery_fee_kes,
+      created_at: params.created_at,
+    };
+
+    const p_items = params.items.map((item) => ({
+      product_id: item.product_id,
+      branch_id: item.branch_id || params.branch_id,
+      order_type: item.order_type,
+      outgoing_brand: item.outgoing_brand,
+      incoming_brand: item.incoming_brand || null,
+      cylinder_size_kg: item.cylinder_size_kg ?? null,
+      quantity: item.quantity,
+      unit_price_kes: item.unit_price_kes,
+    }));
+
+    const { data: updatedId, error } = await supabase.rpc('update_pos_order', {
+      p_order_id: params.order_id,
+      p_order,
+      p_items,
+    });
+
+    if (error || !updatedId) {
+      throw new Error(error?.message || 'Failed to update sale record.');
+    }
+
+    await fetchLiveData();
+    const { data: refreshed } = await supabase
+      .from('orders')
+      .select('*, items:order_items(*)')
+      .eq('id', updatedId)
+      .single();
+
+    if (!refreshed) {
+      throw new Error('Sale updated, but could not reload order details.');
+    }
+    return refreshed as Order;
+  };
+
+  const createUnlinkedRider = async (params: CreateUnlinkedRiderParams): Promise<string> => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('create_unlinked_rider', {
+      p_full_name: params.full_name.trim(),
+      p_phone: params.phone?.trim() ? normalizeKenyanPhone(params.phone.trim()) : null,
+      p_vehicle_plate: params.vehicle_plate?.trim().toUpperCase() || null,
+      p_branch_id: params.branch_id || null,
+      p_national_id: params.national_id?.trim() || null,
+      p_notes: params.notes?.trim() || null,
+      p_email: params.email?.trim() || null,
+    });
+    if (error || !data) {
+      throw new Error(error?.message || 'Failed to create rider.');
+    }
+    await fetchLiveData();
+    return String(data);
+  };
+
+  const linkRiderAccount = async (
+    unlinkedProfileId: string,
+    authProfileId: string,
+  ): Promise<LinkRiderAccountResult> => {
+    const supabase = createClient();
+    const { data, error } = await supabase.rpc('link_rider_account', {
+      p_unlinked_profile_id: unlinkedProfileId,
+      p_auth_profile_id: authProfileId,
+    });
+    if (error || !data) {
+      throw new Error(error?.message || 'Failed to link rider account.');
+    }
+    await fetchLiveData();
+    return data as LinkRiderAccountResult;
   };
 
   const cancelOrder = async (orderId: string, reason?: string): Promise<void> => {
@@ -863,7 +982,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         approveStaff,
         rejectStaff,
         createOrder,
+        updateOrder,
         cancelOrder,
+        createUnlinkedRider,
+        linkRiderAccount,
         createCustomer,
         updateCustomer,
         setCustomerActive,

@@ -30,7 +30,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     (message: string, type: ToastType = 'info') => {
       const id = `${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
       setToasts((prev) => [...prev, { id, type, message }]);
-      setTimeout(() => removeToast(id), 4000);
+      setTimeout(() => removeToast(id), type === 'error' ? 6000 : 4000);
     },
     [removeToast]
   );
@@ -59,17 +59,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   : 'bg-slate-900 text-slate-100 border-slate-700'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {isSuccess && <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />}
-                {isError && <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />}
-                {!isSuccess && !isError && <Info className="w-5 h-5 text-sky-400 shrink-0" />}
-                <span className="truncate">{t.message}</span>
+              <div className="flex items-start gap-2.5 min-w-0">
+                {isSuccess && <CheckCircle2 className="mt-0.5 w-5 h-5 text-emerald-400 shrink-0" />}
+                {isError && <AlertCircle className="mt-0.5 w-5 h-5 text-red-400 shrink-0" />}
+                {!isSuccess && !isError && <Info className="mt-0.5 w-5 h-5 text-sky-400 shrink-0" />}
+                <span className="break-words line-clamp-3">{t.message}</span>
               </div>
               <button
+                type="button"
+                aria-label="Dismiss notification"
                 onClick={() => removeToast(t.id)}
-                className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white/10 shrink-0"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-white/10 shrink-0"
               >
-                <X className="w-4 h-4 opacity-75" />
+                <X className="w-4 h-4 opacity-85" />
               </button>
             </div>
           );

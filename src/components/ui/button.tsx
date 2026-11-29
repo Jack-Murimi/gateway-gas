@@ -13,11 +13,11 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-colors duration-150 select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:translate-y-px disabled:opacity-50 disabled:pointer-events-none';
 
     const variants = {
-      primary: 'bg-orange-600 hover:bg-orange-700 text-white shadow-sm focus-visible:ring-orange-500 border border-orange-600',
+      primary: 'bg-orange-700 hover:bg-orange-800 text-white shadow-sm focus-visible:ring-orange-600 border border-orange-700',
       secondary: 'bg-slate-900 hover:bg-slate-800 text-white shadow-sm focus-visible:ring-slate-900 border border-slate-900',
       outline: 'bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 focus-visible:ring-slate-400',
       destructive: 'bg-red-600 hover:bg-red-700 text-white shadow-sm focus-visible:ring-red-500 border border-red-600',
-      success: 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm focus-visible:ring-emerald-500 border border-emerald-600',
+      success: 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm focus-visible:ring-emerald-600 border border-emerald-700',
       ghost: 'bg-transparent hover:bg-slate-100 text-slate-700 focus-visible:ring-slate-400',
     };
 
@@ -36,7 +36,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         className={`${baseStyles} ${variants[variant]} ${sizes[size]} ${className}`}
         {...props}
       >
-        {isLoading && <Loader2 className="w-5 h-5 mr-2 animate-spin" />}
+        {isLoading && <Loader2 className="w-5 h-5 mr-2 animate-spin motion-reduce:animate-none" />}
         {children}
       </button>
     );

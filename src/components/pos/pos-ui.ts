@@ -1,8 +1,9 @@
 import type { PaymentMethod } from '@/types';
 
 export const fieldClass =
-  'h-8 w-full rounded border border-slate-300 bg-white px-2 text-[13px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-1 focus:ring-orange-500/30 disabled:bg-slate-100 disabled:text-slate-500';
-export const labelClass = 'mb-0.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-500';
+  'min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-2.5 text-base text-slate-900 outline-none transition placeholder:text-slate-500 focus:border-orange-600 focus:ring-2 focus:ring-orange-500/20 disabled:bg-slate-100 disabled:text-slate-600 md:h-9 md:min-h-0 md:px-2 md:text-[13px]';
+export const labelClass =
+  'mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600 md:mb-0.5 md:text-[11px]';
 
 export const CYLINDER_BRANDS = ['SAFE GAS', 'AFRIGAS', 'K-GAS', 'TOTAL', 'OLA', 'PROGAS', 'TOSHA', 'LAKE', 'HASHI', 'SUPA', 'JATEL', 'SEAGAS', 'RAHA', 'BONOKO', 'PURE', 'HUNKER', 'HASS'];
 export const WATER_BRANDS = ['KERINGET', 'AQUAMIST'];
