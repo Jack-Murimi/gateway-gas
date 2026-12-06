@@ -32,6 +32,8 @@ const config: Config = {
           sunlight: '#ffffff',
           canvas: '#f8fafc',
           card: '#ffffff',
+          subtle: 'var(--surface-subtle)',
+          inverse: 'var(--surface-inverse)',
           dark: '#0f172a',
         },
       },

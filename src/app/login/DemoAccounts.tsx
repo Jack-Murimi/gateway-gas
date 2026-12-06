@@ -99,7 +99,7 @@ export function DemoAccounts({ staffList, onSelect }: Props) {
               type="button"
               onClick={() => onSelect(user)}
               aria-label={`Sign in as ${cfg.label} demo account`}
-              className={`flex min-h-[48px] items-center gap-2.5 rounded-lg border p-2.5 text-left transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${cfg.color}`}
+              className={`flex min-h-[48px] items-center gap-2.5 rounded-lg border p-2.5 text-left transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${cfg.color}`}
             >
               <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1">

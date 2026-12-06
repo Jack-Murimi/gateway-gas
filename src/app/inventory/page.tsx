@@ -150,7 +150,7 @@ export default function InventoryPage() {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`h-7 shrink-0 rounded px-2.5 text-xs font-semibold transition ${tab === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+              className={`h-7 shrink-0 whitespace-nowrap rounded px-2.5 text-xs font-semibold transition ${tab === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
             >
               {item.label}
             </button>
@@ -188,23 +188,23 @@ export default function InventoryPage() {
           className="h-8 w-full rounded border border-slate-300 bg-white pl-8 pr-7 text-xs text-slate-900 outline-none transition focus:border-orange-500 focus:ring-1 focus:ring-orange-500/30" />
         {search && <button type="button" onClick={() => setSearch('')} aria-label="Clear search" className="absolute right-1 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-slate-400 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>}
       </div>
-      <label className="flex h-8 items-center gap-1.5 rounded border border-slate-300 bg-white px-2 text-xs text-slate-500">
+      <label className="flex h-8 items-center gap-1.5 rounded border border-slate-300 bg-white pl-2 pr-1 text-xs text-slate-500">
         <Building2 className="h-3.5 w-3.5 shrink-0" /><span className="sr-only">Branch</span>
-        <select value={branchId} onChange={e => setBranchId(e.target.value)} aria-label="Filter by branch" className="bg-transparent text-xs font-semibold text-slate-800 outline-none">
+        <select value={branchId} onChange={e => setBranchId(e.target.value)} aria-label="Filter by branch" className="bg-transparent pr-6 text-xs font-semibold text-slate-800 outline-none">
           <option value="all">All branches</option>{branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
       </label>
-      <select value={category} onChange={e => setCategory(e.target.value as Category)} aria-label="Filter by category" className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 outline-none">
+      <select value={category} onChange={e => setCategory(e.target.value as Category)} aria-label="Filter by category" className="h-8 rounded border border-slate-300 bg-white pl-2 pr-7 text-xs font-semibold text-slate-700 outline-none">
         <option value="all">All products</option><option value="cylinder">Gas</option><option value="water">Water</option><option value="accessory">Accessories</option>
       </select>
-      <select value={brand} onChange={e => setBrand(e.target.value)} aria-label="Filter by brand" className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 outline-none">
+      <select value={brand} onChange={e => setBrand(e.target.value)} aria-label="Filter by brand" className="h-8 rounded border border-slate-300 bg-white pl-2 pr-7 text-xs font-semibold text-slate-700 outline-none">
         <option value="all">All brands</option>{brands.map(b => <option key={b} value={b}>{b}</option>)}
       </select>
       <button type="button" onClick={() => setLowOnly(v => !v)} aria-pressed={lowOnly}
-        className={`h-8 rounded border px-2.5 text-xs font-semibold transition ${lowOnly ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}>
+        className={`h-8 shrink-0 whitespace-nowrap rounded border px-2.5 text-xs font-semibold transition ${lowOnly ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}>
         Low / out
       </button>
-      <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort stock" className="h-8 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 outline-none">
+      <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort stock" className="h-8 rounded border border-slate-300 bg-white pl-2 pr-7 text-xs font-semibold text-slate-700 outline-none">
         <option value="group">Grouped</option><option value="name">Name A–Z</option><option value="stock-low">Lowest stock</option><option value="stock-high">Highest stock</option>
       </select>
       {(search || category !== 'all' || brand !== 'all' || lowOnly || sort !== 'group') && <button type="button" onClick={clearFilters} className="h-8 px-1.5 text-xs font-semibold text-orange-700 hover:underline">Clear</button>}
@@ -284,10 +284,10 @@ export default function InventoryPage() {
                 {group.label && (
                   <tr className="bg-slate-100/90">
                     <td colSpan={canViewCost ? 6 : 5} className="px-4 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-700">
-                      <span className="flex items-center justify-between">
+                      <div className="flex w-full items-center justify-between gap-2">
                         <span>{group.label}</span>
-                        <span className="text-[10px] font-semibold tabular-nums text-slate-500">{group.items.length}</span>
-                      </span>
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-slate-600">{group.items.length}</span>
+                      </div>
                     </td>
                   </tr>
                 )}

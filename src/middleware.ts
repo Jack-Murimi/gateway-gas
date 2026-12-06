@@ -13,18 +13,23 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Password-reset links must open for everyone, including staff who are still
+  // signed in on this device (role redirects below would otherwise hijack them).
+  if (pathname === '/auth/callback' || pathname === '/reset-password') {
+    return NextResponse.next();
+  }
+
   // 2. Read session state from cookies (set by demo mode and auth login)
   const role = request.cookies.get('gwg_role')?.value;
   const status = request.cookies.get('gwg_status')?.value;
   const userId = request.cookies.get('gwg_user_id')?.value;
 
   const isAuthRoute = pathname === '/login' || pathname === '/signup';
-  const isPasswordRecoveryRoute = pathname === '/auth/callback' || pathname === '/reset-password';
   const isAuthenticated = Boolean(userId && role);
 
   // 3. Unauthenticated -> allow / and auth pages, redirect rest to /login
   if (!isAuthenticated) {
-    if (pathname === '/' || isAuthRoute || isPasswordRecoveryRoute) {
+    if (pathname === '/' || isAuthRoute) {
       return NextResponse.next();
     }
     const loginUrl = new URL('/login', request.url);

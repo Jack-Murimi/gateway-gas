@@ -367,17 +367,17 @@ function ReportsPageInner() {
 
         {/* Section Tabs */}
         {(canViewPnl || canViewMpesa) && (
-          <div className="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
+          <div className="inline-flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
             <button
               type="button"
               onClick={() => handleTabChange('shift')}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black transition-all ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap px-4 py-2 rounded-xl text-xs font-black transition-all ${
                 activeTab === 'shift'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <FileText className="w-3.5 h-3.5 text-orange-600" />
+              <FileText className="w-3.5 h-3.5 shrink-0 text-orange-600" />
               Shift Z-Report
             </button>
 
@@ -385,13 +385,13 @@ function ReportsPageInner() {
               <button
                 type="button"
                 onClick={() => handleTabChange('pnl')}
-                className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black transition-all ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-4 py-2 rounded-xl text-xs font-black transition-all ${
                   activeTab === 'pnl'
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+                <TrendingUp className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
                 Profit &amp; Loss
               </button>
             )}
@@ -400,13 +400,13 @@ function ReportsPageInner() {
               <button
                 type="button"
                 onClick={() => handleTabChange('mpesa')}
-                className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black transition-all ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap px-4 py-2 rounded-xl text-xs font-black transition-all ${
                   activeTab === 'mpesa'
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+                <Smartphone className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
                 M-Pesa Till
               </button>
             )}
@@ -427,14 +427,15 @@ function ReportsPageInner() {
             {/* Filter Bar: Branch + Date + Refresh */}
             <div className="p-3.5 bg-white rounded-2xl border-2 border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                <label htmlFor="report-branch-select" className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
                   <Building2 className="w-3.5 h-3.5 text-orange-600" /> Station Branch
                 </label>
                 <select
+                  id="report-branch-select"
                   value={effectiveBranchId}
                   onChange={(e) => setSelectedBranchId(e.target.value)}
                   disabled={activeBranches.length === 0}
-                  className="w-full min-h-[44px] px-3 bg-slate-50 border-2 border-slate-300 rounded-xl text-sm font-bold focus:border-orange-500 focus:outline-none disabled:opacity-60"
+                  className="w-full min-h-[44px] pl-3 pr-8 bg-slate-50 border-2 border-slate-300 rounded-xl text-sm font-bold focus:border-orange-500 focus:outline-none disabled:opacity-60"
                 >
                   {activeBranches.length === 0 ? (
                     <option value="">Loading branches…</option>
@@ -449,10 +450,11 @@ function ReportsPageInner() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                <label htmlFor="report-shift-date" className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-orange-600" /> Shift Date
                 </label>
                 <input
+                  id="report-shift-date"
                   type="date"
                   value={selectedDate}
                   onChange={(e) => setSelectedDate(e.target.value)}
@@ -573,11 +575,11 @@ function ReportsPageInner() {
                 </div>
 
                 <div className="p-4 bg-white rounded-2xl border-2 border-slate-200 shadow-sm text-left">
-                  <div className="text-[11px] font-black uppercase tracking-wider text-purple-600">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-orange-700">
                     Cylinders Dispensed
                   </div>
-                  <div className="text-xl sm:text-2xl font-black text-purple-700 mt-1">{displayCylinders}</div>
-                  <div className="text-xs text-purple-600 mt-0.5 font-bold">+{displayAccessories} accessories</div>
+                  <div className="text-xl sm:text-2xl font-black text-orange-700 mt-1">{displayCylinders}</div>
+                  <div className="text-xs text-slate-600 mt-0.5 font-bold">+{displayAccessories} accessories</div>
                 </div>
               </div>
             )}

@@ -68,8 +68,8 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
               leftIcon ? 'pl-10' : ''
             } ${rightElement ? 'pr-12' : rightIcon ? 'pr-10' : ''} ${
               error
-                ? 'border-red-400 focus:border-red-500 focus-visible:ring-red-200'
-                : 'border-slate-300 hover:border-slate-400 focus:border-orange-500 focus-visible:ring-orange-100'
+                ? 'border-red-500 focus:border-red-600 focus-visible:ring-red-100'
+                : 'border-slate-300 hover:border-slate-400 focus:border-brand-600 focus-visible:ring-brand-100'
             } ${className}`}
           />
 
@@ -84,12 +84,12 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         </div>
 
         {error && (
-          <p id={errorId} className="text-xs font-medium text-red-600">
+          <p id={errorId} className="text-xs font-medium text-red-700">
             {error}
           </p>
         )}
         {helperText && !error && (
-          <p id={helperId} className="text-xs text-slate-500">
+          <p id={helperId} className="text-xs text-slate-600">
             {helperText}
           </p>
         )}

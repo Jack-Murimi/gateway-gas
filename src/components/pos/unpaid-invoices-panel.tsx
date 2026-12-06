@@ -19,6 +19,26 @@ interface UnpaidOrderRow extends Order {
 
 const pick = <T,>(v: T | T[] | null | undefined): T | undefined => (Array.isArray(v) ? v[0] : v ?? undefined);
 
+function buildUnpaidWhatsAppUrl(order: UnpaidOrderRow, waDigits: string): string {
+  const receipt = order.receipt_number || order.order_number;
+  const deliveredDate = new Date(order.delivered_at || order.created_at).toLocaleDateString('en-KE', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const itemsSummary = (order.items || [])
+    .map((it) => `${it.quantity}× ${it.outgoing_brand}${it.cylinder_size_kg ? ` ${it.cylinder_size_kg}kg` : ''}`)
+    .join(', ');
+
+  const message = [
+    'Hello, this is Gateway Gas.',
+    `Kind reminder regarding your unpaid receipt #${receipt} delivered on ${deliveredDate}${itemsSummary ? ` (${itemsSummary})` : ''} for ${formatKES(order.total_kes)}.`,
+    'Kindly arrange payment at your earliest convenience. Thank you for your continued business!',
+  ].join('\n');
+
+  return `https://wa.me/${waDigits}?text=${encodeURIComponent(message)}`;
+}
+
 const BUCKET_META: Array<{ id: AgingBucket; label: string; cls: string }> = [
   { id: '0-7', label: '0–7 days', cls: 'text-slate-900' },
   { id: '8-14', label: '8–14 days', cls: 'text-sky-800' },
@@ -35,6 +55,7 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
   const { currentUser } = useStore();
   const { showError } = useToast();
   const canEdit = Boolean(currentUser && ['admin', 'director'].includes(currentUser.role));
+  const canSeeReceivablesTotals = canEdit;
   const [orders, setOrders] = useState<UnpaidOrderRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [branchFilter, setBranchFilter] = useState('all');
@@ -97,9 +118,22 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
             bucketFilter === 'all' ? 'border-orange-600 bg-orange-50/70 ring-1 ring-orange-500' : 'border-slate-300 bg-white hover:bg-slate-50'
           }`}
         >
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Total Receivables</p>
-          <p className="mt-1 text-lg font-bold tabular-nums text-slate-950">{formatKES(aging.totalKes)}</p>
-          <p className="text-xs text-slate-600">{aging.totalCount} open invoices</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+            {canSeeReceivablesTotals ? 'Total Receivables' : 'Unpaid Receipts'}
+          </p>
+          {canSeeReceivablesTotals ? (
+            <>
+              <p className="mt-1 text-lg font-bold tabular-nums text-slate-950">{formatKES(aging.totalKes)}</p>
+              <p className="text-xs text-slate-600">{aging.totalCount} open invoices</p>
+            </>
+          ) : (
+            <>
+              <p className="mt-1 text-lg font-bold tabular-nums text-slate-950">{aging.totalCount}</p>
+              <p className="text-xs text-slate-600">
+                total unpaid receipt{aging.totalCount === 1 ? '' : 's'}
+              </p>
+            </>
+          )}
         </button>
 
         {BUCKET_META.map((b) => {
@@ -115,10 +149,21 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
               }`}
             >
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">{b.label}</p>
-              <p className={`mt-1 text-lg font-bold tabular-nums ${b.cls}`}>{formatKES(data.total_kes)}</p>
-              <p className="text-xs text-slate-600">
-                {data.count} invoice{data.count === 1 ? '' : 's'}
-              </p>
+              {canSeeReceivablesTotals ? (
+                <>
+                  <p className={`mt-1 text-lg font-bold tabular-nums ${b.cls}`}>{formatKES(data.total_kes)}</p>
+                  <p className="text-xs text-slate-600">
+                    {data.count} invoice{data.count === 1 ? '' : 's'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className={`mt-1 text-lg font-bold tabular-nums ${b.cls}`}>{data.count}</p>
+                  <p className="text-xs text-slate-600">
+                    receipt{data.count === 1 ? '' : 's'}
+                  </p>
+                </>
+              )}
             </button>
           );
         })}
@@ -150,7 +195,7 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
           aria-label="Filter by branch"
           value={branchFilter}
           onChange={(e) => setBranchFilter(e.target.value)}
-          className="min-h-[44px] rounded-md border border-slate-300 bg-white px-2.5 text-base font-semibold text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
+          className="min-h-[44px] rounded-md border border-slate-300 bg-white pl-2.5 pr-8 text-base font-semibold text-slate-800 outline-none md:h-9 md:min-h-0 md:text-xs"
         >
           <option value="all">All branches</option>
           {branches.map((b) => (
@@ -253,7 +298,7 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
                   )}
                   {waDigits && (
                     <a
-                      href={`https://wa.me/${waDigits}`}
+                      href={buildUnpaidWhatsAppUrl(order, waDigits)}
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`WhatsApp ${order.customer_name}`}
@@ -397,7 +442,7 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
                           )}
                           {waDigits && (
                             <a
-                              href={`https://wa.me/${waDigits}`}
+                              href={buildUnpaidWhatsAppUrl(order, waDigits)}
                               target="_blank"
                               rel="noreferrer"
                               aria-label={`WhatsApp ${order.customer_name}`}

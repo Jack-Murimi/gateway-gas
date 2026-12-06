@@ -41,16 +41,24 @@ export function OfflineBanner() {
 
   if (showRestored) {
     return (
-      <div className="bg-emerald-600 text-white text-xs font-black py-1.5 px-4 text-center flex items-center justify-center gap-2 animate-in slide-in-from-top-1">
-        <Wifi className="w-4 h-4 shrink-0" />
+      <div
+        role="status"
+        aria-live="polite"
+        className="bg-emerald-700 text-white text-xs font-semibold py-2 px-4 text-center flex items-center justify-center gap-2 animate-in slide-in-from-top-1"
+      >
+        <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>Connection Restored — Online</span>
       </div>
     );
   }
 
   return (
-    <div className="bg-amber-700 text-white text-xs font-black py-2 px-4 text-center flex items-center justify-center gap-2 shadow-sm animate-in slide-in-from-top-1">
-      <WifiOff className="w-4 h-4 shrink-0" />
+    <div
+      role="alert"
+      aria-live="assertive"
+      className="bg-amber-800 text-white text-xs font-semibold py-2 px-4 text-center flex items-center justify-center gap-2 shadow-sm animate-in slide-in-from-top-1"
+    >
+      <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
       <span>Network Offline — Live POS sales require an internet connection to save.</span>
     </div>
   );

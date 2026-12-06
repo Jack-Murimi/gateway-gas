@@ -95,7 +95,13 @@ interface StoreContextType {
   customerCacheAvailable: boolean;
   leaderboard: RiderLeaderboardEntry[];
   shiftReports: ShiftZReport[];
-  signupStaff: (email: string, password: string, full_name: string, phone: string, vehicle_plate?: string) => Promise<{ success: boolean; message: string }>;
+  signupStaff: (
+    email: string,
+    password: string,
+    full_name: string,
+    phone: string,
+    vehicle_plate?: string
+  ) => Promise<{ success: boolean; message: string; needsEmailConfirmation?: boolean }>;
   approveStaff: (staffId: string, role: UserRole) => Promise<void>;
   rejectStaff: (staffId: string) => Promise<void>;
   createOrder: (params: CreateOrderParams) => Promise<Order>;
@@ -290,20 +296,42 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       let authenticatedUser: StaffProfile | null = null;
       try {
-        const sessionRes = await withTimeout(supabase.auth.getSession(), 4000);
+        // Last known profile for this device. Used when a slow phone/network can't
+        // answer in time, so a signed-in user isn't shown as signed out (which hid
+        // the bottom navigation and showed the "Sign in" card on the home screen).
+        const cachedUser = (() => {
+          try {
+            const raw = localStorage.getItem('gwg_user');
+            return raw ? (JSON.parse(raw) as StaffProfile) : null;
+          } catch {
+            return null;
+          }
+        })();
+
+        const sessionRes = await withTimeout(supabase.auth.getSession(), 10000);
+        const sessionTimedOut = sessionRes === null;
         const session = sessionRes && 'data' in sessionRes ? sessionRes.data.session : null;
 
         if (session?.user) {
           const profileRes = await withTimeout(
             supabase.from('profiles').select('*').eq('id', session.user.id).single(),
-            4000
+            8000
           );
           const profile = profileRes && 'data' in (profileRes as any) ? (profileRes as any).data : null;
-          if (mounted && profile) {
+          if (profile) {
             authenticatedUser = mapProfile(profile);
+          } else if (cachedUser?.id === session.user.id) {
+            authenticatedUser = cachedUser;
+          }
+          if (mounted && authenticatedUser) {
             setCurrentUser(authenticatedUser);
             setDemoSessionCookies(authenticatedUser.id, authenticatedUser.role, authenticatedUser.approval_status);
           }
+        } else if (sessionTimedOut && cachedUser) {
+          // Couldn't confirm the session in time; keep the user signed in with the
+          // cached profile. Real sign-outs still arrive via onAuthStateChange.
+          authenticatedUser = cachedUser;
+          if (mounted) setCurrentUser(cachedUser);
         } else {
           clearDemoSessionCookies();
           if (mounted) setCurrentUser(null);
@@ -388,21 +416,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const signupStaff = async (email: string, password: string, full_name: string, phone: string, vehicle_plate?: string) => {
     try {
       const supabase = createClient();
+      const emailRedirectTo =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/auth/callback?next=${encodeURIComponent('/login?confirmed=1')}`
+          : undefined;
+
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
+          emailRedirectTo,
           data: { full_name, phone, vehicle_plate: vehicle_plate || null },
         },
       });
       if (error) return { success: false, message: error.message };
 
-      // Ensure profile has phone/vehicle fields if trigger created minimal row
-      if (data.user) {
+      const needsEmailConfirmation = !data.session;
+
+      // Ensure profile has phone/vehicle fields if trigger created minimal row and a session exists
+      if (data.user && data.session) {
         await supabase.from('profiles').update({ full_name, phone, vehicle_plate: vehicle_plate || null }).eq('id', data.user.id);
       }
 
-      return { success: true, message: 'Account created. Awaiting approval.' };
+      return {
+        success: true,
+        needsEmailConfirmation,
+        message: needsEmailConfirmation
+          ? 'Account created. Please check your email to confirm your address.'
+          : 'Account created. Awaiting approval.',
+      };
     } catch (e) {
       return { success: false, message: e instanceof Error ? e.message : 'Sign up failed.' };
     }

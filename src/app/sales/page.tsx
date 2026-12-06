@@ -105,7 +105,7 @@ export default function SalesPage() {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setTab(item.id)}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded px-3 text-xs font-semibold transition md:h-8 md:min-h-0 md:px-2.5 ${
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-3 text-xs font-semibold transition md:h-8 md:min-h-0 md:px-2.5 ${
                       active ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-700 hover:text-slate-950'
                     }`}
                   >

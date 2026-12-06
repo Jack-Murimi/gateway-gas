@@ -156,9 +156,9 @@ export default function CustomersPage() {
           <button
             type="button"
             onClick={beginAdd}
-            className="ml-1 hidden min-h-10 items-center gap-1.5 rounded-full bg-orange-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2 sm:inline-flex"
+            className="ml-1 hidden min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-orange-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 focus-visible:ring-offset-2 sm:inline-flex"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             {t.uxNewCustomer}
           </button>
         </div>
@@ -233,7 +233,7 @@ export default function CustomersPage() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => setFilter(item.id)}
-                    className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 lg:min-h-9 ${
+                    className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 lg:min-h-9 ${
                       active
                         ? 'border-orange-600 bg-orange-600 text-white'
                         : 'border-slate-200 bg-white text-slate-600 hover:border-orange-200 hover:bg-orange-50/50'
@@ -434,14 +434,14 @@ export default function CustomersPage() {
                 <div className="min-h-0 flex-1 overflow-y-auto p-5">{panelBody}</div>
               </>
             ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100">
+              <div className="flex h-full flex-col items-center justify-center gap-3 px-8 py-12 text-center">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-slate-100">
                   <Users className="h-7 w-7 text-slate-400" />
                 </div>
                 <p className="text-sm font-semibold text-slate-700">{t.uxSelectPrompt}</p>
                 <p className="max-w-[260px] text-xs text-slate-500">{t.uxSelectHint}</p>
-                <button type="button" className={`${secondaryBtn} mt-1`} onClick={beginAdd}>
-                  <Plus className="h-4 w-4" />
+                <button type="button" className={`${secondaryBtn} mt-1 whitespace-nowrap`} onClick={beginAdd}>
+                  <Plus className="h-4 w-4 shrink-0" />
                   {t.uxNewCustomer}
                 </button>
                 <p className="mt-4 text-[11px] text-slate-400">{t.uxShortcutHint}</p>

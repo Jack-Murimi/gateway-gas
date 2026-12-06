@@ -37,6 +37,19 @@ export async function POST(req: Request) {
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
   if (error || !data.user) {
+    const isEmailNotConfirmed =
+      error?.code === 'email_not_confirmed' ||
+      /email not confirmed/i.test(error?.message ?? '');
+    if (isEmailNotConfirmed) {
+      return NextResponse.json(
+        {
+          code: 'email_not_confirmed',
+          error:
+            'Your email address has not been confirmed yet. Please check your inbox (and spam folder) and click the confirmation link before signing in.',
+        },
+        { status: 403 }
+      );
+    }
     if (error?.status === 429) {
       return NextResponse.json(
         { error: 'Too many attempts. Please wait a moment.' },

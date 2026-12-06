@@ -3,8 +3,24 @@
 @tailwind utilities;
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --surface-canvas: #f8fafc;
+  --surface-card: #ffffff;
+  --surface-subtle: #f1f5f9;
+  --surface-inverse: #0f172a;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --border-default: #e2e8f0;
+  --border-subtle: #f1f5f9;
+  --brand-primary: #c2410c;
+  --brand-primary-hover: #9a3412;
+  --brand-accent: #ea580c;
+  --brand-soft: #fff7ed;
+  --chart-grid: #e2e8f0;
+  --chart-axis: #475569;
+  --chart-threshold: #94a3b8;
+  --background: var(--surface-canvas);
+  --foreground: var(--text-primary);
   /* Pin the app to light: stop browsers from auto-darkening native controls
      (scrollbars, form fields, autofill) when the OS is in dark mode. */
   color-scheme: light;
@@ -12,11 +28,13 @@
 
 html {
   text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
   color: var(--foreground);
   background: var(--background);
+  overflow-x: clip;
   font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   margin: 0;
   padding: 0;
@@ -36,10 +54,18 @@ pre {
     scroll-behavior: auto;
   }
 
-  .animate-in,
+  .animate-in {
+    animation: none !important;
+    transition: none !important;
+  }
+
   .animate-pulse {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
+    opacity: 0.75;
+  }
+
+  .animate-spin {
+    animation: none !important;
   }
 }
 
@@ -53,7 +79,7 @@ pre {
 }
 
 :focus-visible {
-  outline: 2px solid #ea580c;
+  outline: 2px solid var(--brand-accent);
   outline-offset: 2px;
 }
 

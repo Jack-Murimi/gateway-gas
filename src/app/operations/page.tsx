@@ -169,12 +169,15 @@ export default function OperationsPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-slate-400 shrink-0" />
-          <span className="text-xs font-bold text-slate-700">Hub:</span>
+          <Filter className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+          <label htmlFor="dispatch-hub-filter" className="text-xs font-bold text-slate-700 whitespace-nowrap">
+            Hub:
+          </label>
           <select
+            id="dispatch-hub-filter"
             value={selectedBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
-            className="min-h-[44px] text-xs font-bold px-3 bg-white border-2 border-slate-300 rounded-xl"
+            className="min-h-[44px] text-xs font-bold pl-3 pr-8 bg-white border-2 border-slate-300 rounded-xl"
           >
             <option value="all">All Branches</option>
             {branches.map((b) => (

@@ -6,17 +6,18 @@ import { ToastProvider } from '@/components/ui/toast';
 import { Navbar } from '@/components/navbar';
 import { OfflineBanner } from '@/components/offline-banner';
 import { DemoUserSwitcher } from '@/components/demo-user-switcher';
+import { RecoveryLinkRedirect } from '@/components/recovery-link-redirect';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
+  weight: ['400', '500', '600', '700'],
   variable: '--font-sans',
   display: 'swap',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  weight: ['500', '600', '700'],
+  weight: ['500', '600'],
   variable: '--font-mono',
   display: 'swap',
 });
@@ -45,13 +46,22 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${plusJakartaSans.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased flex flex-col">
+      <body className="min-h-screen overflow-x-clip bg-surface-canvas text-slate-900 antialiased flex flex-col">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-lg focus:bg-slate-900 focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+        >
+          Skip to main content
+        </a>
+        <RecoveryLinkRedirect />
         <StoreProvider>
           <ToastProvider>
             <OfflineBanner />
             <DemoUserSwitcher />
             <Navbar />
-            <main className="flex-1">{children}</main>
+            <main id="main-content" tabIndex={-1} className="w-full min-w-0 flex-1 outline-none">
+              {children}
+            </main>
           </ToastProvider>
         </StoreProvider>
       </body>
