@@ -14,12 +14,15 @@ import { PosEditSaleModal } from './pos-edit-sale-modal';
 import { PosSettleSheet, type SettleOrderTarget } from './pos-settle-sheet';
 
 interface UnpaidOrderRow extends Order {
-  branch_ref?: { name: string } | { name: string }[] | null;
+  branch_ref?:
+    | { name: string; mpesa_shortcode?: string | null; mpesa_till_name?: string | null }
+    | { name: string; mpesa_shortcode?: string | null; mpesa_till_name?: string | null }[]
+    | null;
 }
 
 const pick = <T,>(v: T | T[] | null | undefined): T | undefined => (Array.isArray(v) ? v[0] : v ?? undefined);
 
-function buildUnpaidWhatsAppUrl(order: UnpaidOrderRow, waDigits: string): string {
+function buildUnpaidWhatsAppUrl(order: UnpaidOrderRow, waDigits: string, branches: Branch[]): string {
   const receipt = order.receipt_number || order.order_number;
   const deliveredDate = new Date(order.delivered_at || order.created_at).toLocaleDateString('en-KE', {
     day: '2-digit',
@@ -30,13 +33,23 @@ function buildUnpaidWhatsAppUrl(order: UnpaidOrderRow, waDigits: string): string
     .map((it) => `${it.quantity}× ${it.outgoing_brand}${it.cylinder_size_kg ? ` ${it.cylinder_size_kg}kg` : ''}`)
     .join(', ');
 
-  const message = [
+  const refBranch = pick(order.branch_ref);
+  const fallbackBranch = branches.find((b) => b.id === order.branch_id);
+  const tillNumber = refBranch?.mpesa_shortcode || fallbackBranch?.mpesa_shortcode || null;
+  const tillName = refBranch?.mpesa_till_name || fallbackBranch?.mpesa_till_name || 'Gateway Gas Enterprises';
+
+  const lines = [
     'Hello, this is Gateway Gas.',
     `Kind reminder regarding your unpaid receipt #${receipt} delivered on ${deliveredDate}${itemsSummary ? ` (${itemsSummary})` : ''} for ${formatKES(order.total_kes)}.`,
-    'Kindly arrange payment at your earliest convenience. Thank you for your continued business!',
-  ].join('\n');
+  ];
 
-  return `https://wa.me/${waDigits}?text=${encodeURIComponent(message)}`;
+  if (tillNumber) {
+    lines.push(`Pay via M-Pesa Buy Goods — Till No: ${tillNumber} (${tillName}).`);
+  }
+
+  lines.push('Kindly arrange payment at your earliest convenience. Thank you for your continued business!');
+
+  return `https://wa.me/${waDigits}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
 const BUCKET_META: Array<{ id: AgingBucket; label: string; cls: string }> = [
@@ -69,7 +82,7 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
     const supabase = createClient();
     let q = supabase
       .from('orders')
-      .select('*, items:order_items(*), branch_ref:branches(name)')
+      .select('*, items:order_items(*), branch_ref:branches(name, mpesa_shortcode, mpesa_till_name)')
       .neq('delivery_status', 'cancelled')
       .neq('payment_status', 'paid')
       .order('created_at', { ascending: true })
@@ -298,7 +311,7 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
                   )}
                   {waDigits && (
                     <a
-                      href={buildUnpaidWhatsAppUrl(order, waDigits)}
+                      href={buildUnpaidWhatsAppUrl(order, waDigits, branches)}
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`WhatsApp ${order.customer_name}`}
@@ -442,7 +455,7 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
                           )}
                           {waDigits && (
                             <a
-                              href={buildUnpaidWhatsAppUrl(order, waDigits)}
+                              href={buildUnpaidWhatsAppUrl(order, waDigits, branches)}
                               target="_blank"
                               rel="noreferrer"
                               aria-label={`WhatsApp ${order.customer_name}`}

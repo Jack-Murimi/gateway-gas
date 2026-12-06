@@ -45,6 +45,7 @@ interface Props {
   total: number;
   branchId?: string;
   branchShortcode?: string | null;
+  branchTillName?: string | null;
   isSubmitting: boolean;
   onClose: () => void;
   onConfirm: (payment: PosPayment) => void;
@@ -54,6 +55,7 @@ export function PosPaymentModal({
   total,
   branchId,
   branchShortcode,
+  branchTillName,
   isSubmitting,
   onClose,
   onConfirm,
@@ -343,6 +345,17 @@ export function PosPaymentModal({
                 {/* Verified M-Pesa Till Receipts Picker */}
                 {line.method === 'mpesa' && (
                   <div className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5">
+                    {branchShortcode && (
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200 bg-white px-2.5 py-1.5 text-xs">
+                        <span className="font-semibold text-emerald-900">
+                          M-Pesa Buy Goods Till:{' '}
+                          <span className="font-mono font-bold text-emerald-950">{branchShortcode}</span>
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-600">
+                          {branchTillName || 'Gateway Gas Enterprises'}
+                        </span>
+                      </div>
+                    )}
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
                         <ShieldCheck className="h-4 w-4 text-emerald-700" aria-hidden="true" />

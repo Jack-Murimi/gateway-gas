@@ -204,6 +204,21 @@ export function PosSettleSheet({ order, branches, onClose, onSettled }: Props) {
 
           {method === 'mpesa' && (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5">
+              {(() => {
+                const branch = branches.find((b) => b.id === order.branch_id);
+                if (!branch?.mpesa_shortcode) return null;
+                return (
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200 bg-white px-2.5 py-1.5 text-xs">
+                    <span className="font-semibold text-emerald-900">
+                      M-Pesa Buy Goods Till:{' '}
+                      <span className="font-mono font-bold text-emerald-950">{branch.mpesa_shortcode}</span>
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-600">
+                      {branch.mpesa_till_name || 'Gateway Gas Enterprises'}
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
                   <ShieldCheck className="h-4 w-4 text-emerald-700" aria-hidden="true" />

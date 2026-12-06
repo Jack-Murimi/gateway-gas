@@ -63,7 +63,7 @@ export interface Expense {
 
 export interface Branch {
   id: string; name: string; code: string; location_estate: string; contact_phone: string;
-  is_active: boolean; mpesa_shortcode?: string | null; stock_cutoff_at?: string | null; created_at?: string;
+  is_active: boolean; mpesa_shortcode?: string | null; mpesa_till_name?: string | null; stock_cutoff_at?: string | null; created_at?: string;
 }
 export interface StaffProfile {
   id: string; auth_user_id?: string | null; email?: string | null; full_name: string; phone?: string | null; role: UserRole;

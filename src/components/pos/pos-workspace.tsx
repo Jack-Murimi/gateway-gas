@@ -901,6 +901,7 @@ export function PosWorkspace({
           total={total}
           branchId={effectiveBranchId}
           branchShortcode={activeBranches.find((b) => b.id === effectiveBranchId)?.mpesa_shortcode}
+          branchTillName={activeBranches.find((b) => b.id === effectiveBranchId)?.mpesa_till_name}
           isSubmitting={isSubmitting}
           onClose={() => setShowPayment(false)}
           onConfirm={(payment) => void submitWithMeta(payment)}
