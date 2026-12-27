@@ -5,7 +5,7 @@ import { AlertCircle, Bike, ChevronDown, MapPin, Phone, Plus, Search, ShoppingBa
 import type { Branch, Customer, StaffProfile } from '@/types';
 import { Button } from '@/components/ui/button';
 import { rankCustomerSearch } from '@/lib/customer-cache';
-import { fieldClass, labelClass } from './pos-ui';
+import { fieldBaseClass, fieldClass, labelClass } from './pos-ui';
 
 export type InvalidPosField = 'receipt' | 'customer' | 'location' | 'rider' | null;
 
@@ -234,7 +234,7 @@ export function PosCustomerPanel(p: Props) {
               }
             }}
           >
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
             <input
               id={`${prefix}-customer-search`}
               role="combobox"
@@ -244,7 +244,7 @@ export function PosCustomerPanel(p: Props) {
               aria-label="Search customer"
               aria-invalid={p.invalidField === 'customer'}
               autoComplete="off"
-              className={`${fieldClass} pl-8 pr-20 ${
+              className={`${fieldBaseClass} pl-10 pr-20 ${
                 p.invalidField === 'customer'
                   ? 'border-red-600 ring-2 ring-red-500/20'
                   : p.isDelivery

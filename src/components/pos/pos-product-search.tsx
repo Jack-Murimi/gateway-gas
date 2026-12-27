@@ -5,7 +5,7 @@ import { Check, Package, Search, X } from 'lucide-react';
 import type { BranchInventory, Product } from '@/types';
 import { formatKES, hasEmptyState } from '@/lib/formatters';
 import { compareProducts } from '@/lib/product-order';
-import { fieldClass } from './pos-ui';
+import { fieldBaseClass } from './pos-ui';
 
 interface Props {
   idPrefix?: string;
@@ -95,7 +95,7 @@ export function PosProductSearch({
           aria-activedescendant={showList && matches[active] ? `${idPrefix}-product-${matches[active].id}` : undefined}
           autoComplete="off"
           enterKeyHint="search"
-          className={`${fieldClass} pl-9 pr-11 md:h-9`}
+          className={`${fieldBaseClass} pl-10 pr-11`}
           placeholder="Search brand, size or name, e.g. total 13"
           value={query}
           onChange={(e) => {

@@ -185,13 +185,13 @@ export function UnpaidInvoicesPanel({ branches, onMutated }: Props) {
       {/* Filter Bar */}
       <section className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-300 bg-white p-2">
         <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
           <input
             aria-label="Search unpaid invoices"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search customer, phone, receipt # or LPO…"
-            className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-8 pr-10 text-base text-slate-900 outline-none focus:border-orange-600 md:h-9 md:min-h-0 md:text-xs"
+            className="min-h-[44px] w-full rounded-md border border-slate-300 bg-white pl-10 pr-10 text-base text-slate-900 outline-none focus:border-orange-600 md:h-9 md:min-h-0 md:text-xs"
           />
           {search && (
             <button

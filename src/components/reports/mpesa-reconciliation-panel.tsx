@@ -293,13 +293,13 @@ export function MpesaReconciliationPanel({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="pointer-events-none w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search M-Pesa code, payer, phone, till or order #..."
-              className="w-full min-h-[42px] pl-9 pr-3 bg-slate-50 border-2 border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 focus:outline-none"
+              className="w-full min-h-[42px] pl-10 pr-3 bg-slate-50 border-2 border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 focus:outline-none"
             />
           </div>
 
@@ -574,13 +574,13 @@ export function MpesaReconciliationPanel({
 
             <div className="p-3 border-b border-slate-100">
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="pointer-events-none w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={orderSearch}
                   onChange={(e) => setOrderSearch(e.target.value)}
                   placeholder="Filter unpaid invoices by customer, phone or ticket #..."
-                  className="w-full min-h-[40px] pl-9 pr-3 bg-slate-50 border-2 border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 focus:outline-none"
+                  className="w-full min-h-[40px] pl-10 pr-3 bg-slate-50 border-2 border-slate-200 rounded-xl text-xs font-semibold focus:border-emerald-500 focus:outline-none"
                 />
               </div>
             </div>

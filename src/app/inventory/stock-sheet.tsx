@@ -8,7 +8,7 @@ import { buildCutoffTimestampEAT, cutoffDateEAT, cutoffTimeEAT, formatCutoffLabe
 import { groupProducts, sortProducts } from '@/lib/product-order';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/components/ui/toast';
-import { fieldClass, labelClass } from '@/components/pos/pos-ui';
+import { fieldBaseClass, fieldClass, labelClass } from '@/components/pos/pos-ui';
 
 export type StockTakeMode = 'daily' | 'adjustment' | 'initial';
 type Draft = { full: string; empty: string };
@@ -376,11 +376,13 @@ export function StockSheet({
             </div>
           </>
         )}
-        <div className="relative">
+        <div>
           <label className={labelClass}>Filter products</label>
-          <Search className="pointer-events-none absolute bottom-2 left-2 h-3.5 w-3.5 text-slate-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Brand, size or name" className={`${fieldClass} pl-7 pr-7`} />
-          {search && <button type="button" onClick={() => setSearch('')} className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>}
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Brand, size or name" className={`${fieldBaseClass} pl-9 pr-8`} />
+            {search && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:bg-slate-100"><X className="h-3.5 w-3.5" /></button>}
+          </div>
         </div>
         <div>
           <label className={labelClass}>Category</label>
