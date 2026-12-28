@@ -963,6 +963,7 @@ export default function StaffManagementPage() {
                 <input
                   id="new-rider-name"
                   required
+                  data-autofocus
                   className={fieldClass}
                   value={newRiderForm.full_name}
                   onChange={(e) => setNewRiderForm((prev) => ({ ...prev, full_name: e.target.value }))}
