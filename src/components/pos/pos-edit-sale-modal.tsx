@@ -8,6 +8,16 @@ import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import { formatKES } from '@/lib/formatters';
 import { rankMpesaCandidates } from '@/lib/mpesa';
+import { findDuplicateReceipt, formatDuplicateReceiptMessage } from '@/lib/receipt-check';
+import {
+  buildScheduledTimestampEAT,
+  defaultScheduledSlotEAT,
+  extractScheduledDateEAT,
+  extractScheduledTimeEAT,
+  getOrderScheduledAt,
+  stripScheduledTag,
+  todayDateEAT,
+} from '@/lib/scheduled-delivery';
 import { createClient } from '@/lib/supabase/client';
 import { buildSaleCreatedAt, cutoffDateEAT, formatCutoffLabel, isDateBeforeStockCutoff } from '@/lib/stock-cutoff';
 import { PAYMENT_METHODS, fieldClass, labelClass } from './pos-ui';
@@ -75,8 +85,16 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
     () => branches.filter((b) => b.is_active !== false || b.id === order?.branch_id),
     [branches, order?.branch_id],
   );
-  const approvedRiders = useMemo(
-    () => staffList.filter((s) => s.role === 'rider' && s.approval_status === 'approved'),
+  const deliveryStaff = useMemo(
+    () =>
+      staffList
+        .filter((s) => s.approval_status === 'approved')
+        .sort((a, b) => {
+          const aRider = a.role === 'rider' ? 0 : 1;
+          const bRider = b.role === 'rider' ? 0 : 1;
+          if (aRider !== bRider) return aRider - bRider;
+          return a.full_name.localeCompare(b.full_name);
+        }),
     [staffList],
   );
 
@@ -84,6 +102,9 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
   const [receiptDate, setReceiptDate] = useState(todayEAT);
   const [receiptNumber, setReceiptNumber] = useState('');
   const [isDelivery, setIsDelivery] = useState(false);
+  const [deliverLater, setDeliverLater] = useState(false);
+  const [scheduledDate, setScheduledDate] = useState('');
+  const [scheduledTime, setScheduledTime] = useState('');
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [locationId, setLocationId] = useState('');
   const [manualEstate, setManualEstate] = useState('');
@@ -100,6 +121,7 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [invalidField, setInvalidField] = useState<InvalidPosField>(null);
+  const [duplicateReceiptError, setDuplicateReceiptError] = useState('');
 
   const [unmatchedMpesa, setUnmatchedMpesa] = useState<MpesaTransaction[]>([]);
   const [loadingMpesa, setLoadingMpesa] = useState(false);
@@ -123,11 +145,16 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
       ) ||
       matchedCustomer?.locations.find((l) => l.is_default) ||
       matchedCustomer?.locations[0];
+    const scheduledAt = getOrderScheduledAt(order);
+    const pendingLater = order.delivery_status !== 'delivered' && order.delivery_status !== 'cancelled';
 
     setBranchId(order.branch_id);
     setReceiptDate(origDate);
     setReceiptNumber(order.receipt_number || '');
-    setIsDelivery(!order.is_pos_walkin);
+    setIsDelivery(!order.is_pos_walkin || pendingLater);
+    setDeliverLater(pendingLater);
+    setScheduledDate(extractScheduledDateEAT(scheduledAt));
+    setScheduledTime(extractScheduledTimeEAT(scheduledAt));
     setCustomerId(order.customer_id || null);
     setLocationId(matchedLoc?.id || '');
     setManualEstate(order.delivery_estate || '');
@@ -135,7 +162,7 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
     setRiderId(order.rider_id || order.rider_ids?.[0] || '');
     setVehiclePlate(order.vehicle_plate || '');
     setLpoNumber(order.lpo_number || '');
-    setSaleComment(order.sale_comment || '');
+    setSaleComment(stripScheduledTag(order.sale_comment));
     setPaymentStatus(order.payment_status);
     setPaymentMethod(order.payment_method);
     setPaymentReference(order.payment_reference || '');
@@ -143,7 +170,32 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
     setCart(hydrateOrderLines(order, products));
     setFormError('');
     setInvalidField(null);
+    setDuplicateReceiptError('');
   }, [order, customers, products]);
+
+  useEffect(() => {
+    setDuplicateReceiptError('');
+    if (!order) return;
+    const trimmed = receiptNumber.trim();
+    if (!trimmed || trimmed === (order.receipt_number || '').trim()) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const conflict = await findDuplicateReceipt(createClient(), trimmed, {
+          excludeOrderId: order.id,
+        });
+        if (active && conflict) {
+          setDuplicateReceiptError(formatDuplicateReceiptMessage(trimmed, conflict));
+        }
+      } catch {
+        // Ignore passive check errors; blocking check runs on save.
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [order, receiptNumber]);
 
   const loadUnmatchedMpesa = useCallback(async () => {
     setLoadingMpesa(true);
@@ -269,8 +321,33 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
   const chooseRider = (id: string) => {
     setRiderId(id);
     setInvalidField((prev) => (prev === 'rider' ? null : prev));
-    const plate = approvedRiders.find((r) => r.id === id)?.vehicle_plate;
+    const plate = deliveryStaff.find((r) => r.id === id)?.vehicle_plate;
     if (plate) setVehiclePlate(plate);
+  };
+
+  const handleModeChange = (delivery: boolean) => {
+    setIsDelivery(delivery);
+    if (!delivery) {
+      setDeliverLater(false);
+    }
+    setFormError('');
+    setInvalidField(null);
+  };
+
+  const handleDeliverLaterToggle = (later: boolean) => {
+    setDeliverLater(later);
+    if (later) {
+      setIsDelivery(true);
+      if (!scheduledDate || !scheduledTime) {
+        const slot = defaultScheduledSlotEAT();
+        if (!scheduledDate) setScheduledDate(slot.date);
+        if (!scheduledTime) setScheduledTime(slot.time);
+      }
+    }
+    setFormError('');
+    setInvalidField((prev) =>
+      prev === 'scheduledDate' || prev === 'scheduledTime' || prev === 'rider' ? null : prev,
+    );
   };
 
   const location = customer?.locations.find((l) => l.id === locationId);
@@ -292,7 +369,16 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
     if (isDelivery) {
       if (customer && !location) return fail('Selected customer has no saved delivery location.', 'location');
       if (!customer && !manualEstate.trim()) return fail('Select a customer or enter a delivery estate.', 'location');
-      if (!riderId) return fail('Assign a rider for delivery.', 'rider');
+      if (!riderId) {
+        return fail(deliverLater ? 'Select the person to deliver this order.' : 'Assign a rider for delivery.', 'rider');
+      }
+    }
+    if (deliverLater) {
+      if (!scheduledDate) return fail('Select the scheduled delivery date.', 'scheduledDate');
+      if (!scheduledTime) return fail('Select the scheduled delivery time.', 'scheduledTime');
+      if (!buildScheduledTimestampEAT(scheduledDate, scheduledTime)) {
+        return fail('Enter a valid delivery date and time.', 'scheduledTime');
+      }
     }
     const used = new Map<string, number>();
     for (const l of cart) {
@@ -318,6 +404,18 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
     if (!validate()) return;
     setSaving(true);
     try {
+      const trimmedReceipt = receiptNumber.trim();
+      const conflict = await findDuplicateReceipt(createClient(), trimmedReceipt, {
+        excludeOrderId: order.id,
+      });
+      if (conflict) {
+        const msg = formatDuplicateReceiptMessage(trimmedReceipt, conflict);
+        setDuplicateReceiptError(msg);
+        setFormError(msg);
+        setInvalidField('receipt');
+        return;
+      }
+
       const createdAt =
         receiptDate === origDate
           ? order.created_at
@@ -327,6 +425,7 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
         customer?.phones[0]?.phone_number ||
         order.customer_phone;
       const customerName = customer?.name?.trim() || phone || order.customer_name || 'Walk-in Counter Customer';
+      const scheduledIso = deliverLater ? buildScheduledTimestampEAT(scheduledDate, scheduledTime) : null;
 
       await updateOrder({
         order_id: order.id,
@@ -341,8 +440,10 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
         delivery_address: isDelivery ? (location?.specific_address || manualAddress.trim() || undefined) : undefined,
         rider_ids: isDelivery && riderId ? [riderId] : [],
         vehicle_plate: isDelivery ? vehiclePlate.trim().toUpperCase() || null : null,
+        deliver_later: deliverLater,
+        scheduled_delivery_at: scheduledIso,
         lpo_number: lpoNumber.trim().toUpperCase() || undefined,
-        sale_comment: saleComment.trim() || undefined,
+        sale_comment: stripScheduledTag(saleComment) || undefined,
         payment_method: paymentMethod,
         payment_status: paymentStatus,
         payment_reference: paymentReference.trim().toUpperCase() || undefined,
@@ -418,11 +519,16 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
             canEditDate
             isHistorical={isHistoricalSale}
             invalidField={invalidField}
+            receiptError={duplicateReceiptError}
             customers={customers}
             customer={customer}
             isDelivery={isDelivery}
+            deliverLater={deliverLater}
+            scheduledDate={scheduledDate}
+            scheduledTime={scheduledTime}
+            minScheduledDate={todayDateEAT()}
             locationId={locationId}
-            riders={approvedRiders}
+            riders={deliveryStaff}
             riderId={riderId}
             vehiclePlate={vehiclePlate}
             onBranch={(id) => {
@@ -431,11 +537,21 @@ export function PosEditSaleModal({ order, onClose, onSaved }: Props) {
             }}
             onReceipt={(val) => {
               setReceiptNumber(val);
+              setDuplicateReceiptError('');
               if (invalidField === 'receipt' && val.trim()) setInvalidField(null);
             }}
             onDate={setReceiptDate}
             onSelect={chooseCustomer}
-            onMode={setIsDelivery}
+            onMode={handleModeChange}
+            onDeliverLater={handleDeliverLaterToggle}
+            onScheduledDate={(d) => {
+              setScheduledDate(d);
+              if (invalidField === 'scheduledDate') setInvalidField(null);
+            }}
+            onScheduledTime={(t) => {
+              setScheduledTime(t);
+              if (invalidField === 'scheduledTime') setInvalidField(null);
+            }}
             onLocation={setLocationId}
             onRider={chooseRider}
             onVehicle={setVehiclePlate}

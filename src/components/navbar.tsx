@@ -23,8 +23,17 @@ import {
   FileText,
   ChevronDown,
   Banknote,
+  Bell,
+  CalendarClock,
+  MessageCircle,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import {
+  buildDeliveryWhatsAppUrl,
+  formatScheduledDeliveryEAT,
+  getOrderScheduledAt,
+  stripScheduledTag,
+} from '@/lib/scheduled-delivery';
 
 function initialsOf(name?: string | null) {
   const parts = (name || '').trim().split(/\s+/).filter(Boolean);
@@ -33,12 +42,15 @@ function initialsOf(name?: string | null) {
 }
 
 export function Navbar() {
-  const { currentUser, logout } = useStore();
+  const { currentUser, orders, staffList, branches, markDeliveryNotified, logout } = useStore();
   const [showMoreDrawer, setShowMoreDrawer] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const [locale, setLocale] = useLocale();
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const notificationsRef = useRef<HTMLDivElement>(null);
+  const notificationsTriggerRef = useRef<HTMLButtonElement>(null);
   const moreDrawerRef = useRef<HTMLElement>(null);
   const pathname = usePathname();
 
@@ -85,8 +97,31 @@ export function Navbar() {
   }, [showAccountMenu]);
 
   useEffect(() => {
+    if (!showNotifications) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (notificationsRef.current && !notificationsRef.current.contains(event.target as Node)) {
+        setShowNotifications(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setShowNotifications(false);
+        notificationsTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showNotifications]);
+
+  useEffect(() => {
     setShowMoreDrawer(false);
     setShowAccountMenu(false);
+    setShowNotifications(false);
   }, [pathname]);
 
   const toggleLocale = () => {
@@ -99,6 +134,27 @@ export function Navbar() {
     pathname === '/reset-password' ||
     pathname === '/pending';
   if (!currentUser || isAuthRoute) return null;
+
+  const isDeskStaff = ['admin', 'director', 'operator'].includes(currentUser.role);
+  const pendingNotifications =
+    currentUser.approval_status === 'approved'
+      ? orders
+          .filter((o) => {
+            if (o.is_pos_walkin) return false;
+            if (o.delivery_status === 'delivered' || o.delivery_status === 'cancelled') return false;
+            const isMine = o.rider_id === currentUser.id || o.rider_ids?.includes(currentUser.id);
+            if (isDeskStaff) return isMine || Boolean(getOrderScheduledAt(o));
+            return isMine;
+          })
+          .sort((a, b) => {
+            const aMine = a.rider_id === currentUser.id || a.rider_ids?.includes(currentUser.id) ? 0 : 1;
+            const bMine = b.rider_id === currentUser.id || b.rider_ids?.includes(currentUser.id) ? 0 : 1;
+            if (aMine !== bMine) return aMine - bMine;
+            const aKey = getOrderScheduledAt(a) || a.assigned_at || a.created_at;
+            const bKey = getOrderScheduledAt(b) || b.assigned_at || b.created_at;
+            return new Date(aKey).getTime() - new Date(bKey).getTime();
+          })
+      : [];
 
   const t = translations[locale];
   const allNavLinks = [
@@ -178,73 +234,197 @@ export function Navbar() {
               })}
             </nav>
 
-            {/* Compact Account Menu (contains Language switch + Profile + Sign out) */}
-            <div ref={accountMenuRef} className="relative shrink-0">
-              <button
-                ref={accountTriggerRef}
-                type="button"
-                onClick={() => setShowAccountMenu((v) => !v)}
-                aria-label="Account menu"
-                aria-haspopup="menu"
-                aria-expanded={showAccountMenu}
-                className="flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 bg-white pl-1.5 pr-3 text-left transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 sm:min-h-[36px] sm:h-9 sm:pl-1 sm:pr-2.5"
-              >
-                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-900 text-[11px] font-bold text-white">
-                  {initialsOf(currentUser.full_name)}
-                </span>
-                <span className="hidden max-w-[140px] shrink-0 truncate whitespace-nowrap text-xs font-semibold text-slate-800 sm:block">
-                  {firstName}
-                </span>
-                <ChevronDown
-                  aria-hidden="true"
-                  className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform ${showAccountMenu ? 'rotate-180' : ''}`}
-                />
-              </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {currentUser.approval_status === 'approved' && (
+                <div ref={notificationsRef} className="relative shrink-0">
+                  <button
+                    ref={notificationsTriggerRef}
+                    type="button"
+                    onClick={() => {
+                      setShowNotifications((v) => !v);
+                      setShowAccountMenu(false);
+                    }}
+                    aria-label="Pending delivery notifications"
+                    aria-haspopup="dialog"
+                    aria-expanded={showNotifications}
+                    className="relative flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 sm:h-9 sm:w-9"
+                  >
+                    <Bell className="h-4 w-4" aria-hidden="true" />
+                    {pendingNotifications.length > 0 && (
+                      <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-amber-600 px-1 text-[10px] font-bold tabular-nums text-white shadow-sm">
+                        {pendingNotifications.length > 9 ? '9+' : pendingNotifications.length}
+                      </span>
+                    )}
+                  </button>
 
-              {showAccountMenu && (
-                <div
-                  role="menu"
-                  aria-label="Account options"
-                  className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl ring-1 ring-slate-950/5"
-                >
-                  <div className="border-b border-slate-100 px-2.5 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-sm font-bold text-slate-900">{currentUser.full_name}</p>
-                      <Badge variant={currentUser.role === 'admin' ? 'purple' : currentUser.role === 'rider' ? 'warning' : 'default'}>
-                        {roleLabel}
-                      </Badge>
+                  {showNotifications && (
+                    <div
+                      role="dialog"
+                      aria-label="Pending deliveries"
+                      className="fixed inset-x-3 top-16 z-50 rounded-xl border border-slate-200 bg-white p-3 shadow-xl ring-1 ring-slate-950/5 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <p className="text-sm font-bold text-slate-900">Pending deliveries</p>
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold tabular-nums text-amber-900">
+                          {pendingNotifications.length}
+                        </span>
+                      </div>
+
+                      {pendingNotifications.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-slate-600">No pending scheduled deliveries.</p>
+                      ) : (
+                        <ul className="mt-2 max-h-72 divide-y divide-slate-100 overflow-y-auto">
+                          {pendingNotifications.slice(0, 8).map((order) => {
+                            const scheduledAt = getOrderScheduledAt(order);
+                            const assigneeId = order.rider_id || order.rider_ids?.[0] || '';
+                            const assignee = assigneeId ? staffList.find((s) => s.id === assigneeId) : undefined;
+                            const branchName = branches.find((b) => b.id === order.branch_id)?.name || null;
+                            const notifyUrl = buildDeliveryWhatsAppUrl(assignee?.phone, {
+                              assigneeName: assignee?.full_name || 'Rider',
+                              scheduledDeliveryAt: scheduledAt,
+                              receiptNumber: order.receipt_number,
+                              orderNumber: order.order_number,
+                              customerName: order.customer_name,
+                              customerPhone: order.customer_phone,
+                              deliveryEstate: order.delivery_estate,
+                              deliveryAddress: order.delivery_address,
+                              branchName,
+                              items: (order.items || []).map((item) => ({
+                                name: `${item.outgoing_brand}${item.cylinder_size_kg ? ` ${item.cylinder_size_kg}kg` : ''}`,
+                                quantity: item.quantity,
+                                orderType: item.order_type,
+                              })),
+                              totalKes: Number(order.total_kes || 0),
+                              paymentStatus: order.payment_status,
+                              paymentMethod: order.payment_method,
+                              comment: stripScheduledTag(order.sale_comment),
+                            });
+
+                            return (
+                              <li key={order.id} className="space-y-1.5 py-2.5 text-left">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="truncate text-xs font-bold text-slate-900">{order.customer_name}</p>
+                                    <p className="truncate text-[11px] text-slate-600">
+                                      {order.delivery_estate || 'Location pending'}
+                                      {assignee ? ` · ${assignee.full_name}` : ' · Unassigned'}
+                                    </p>
+                                  </div>
+                                  <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
+                                    #{order.receipt_number || order.order_number}
+                                  </span>
+                                </div>
+                                {scheduledAt && (
+                                  <p className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                                    <CalendarClock className="h-3 w-3 shrink-0 text-amber-700" aria-hidden="true" />
+                                    {formatScheduledDeliveryEAT(scheduledAt)} EAT
+                                  </p>
+                                )}
+                                {isDeskStaff && (
+                                  <div>
+                                    <a
+                                      href={notifyUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      onClick={() => void markDeliveryNotified(order.id)}
+                                      className="inline-flex min-h-[32px] items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                                    >
+                                      <MessageCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      Notify {assignee?.full_name || 'person'}
+                                    </a>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+
+                      <div className="mt-2 border-t border-slate-100 pt-2">
+                        <Link
+                          href={currentUser.role === 'rider' ? '/rider' : '/operations'}
+                          onClick={() => setShowNotifications(false)}
+                          className="flex min-h-[40px] w-full items-center justify-center rounded-lg bg-slate-100 text-xs font-semibold text-slate-900 hover:bg-slate-200 sm:min-h-[34px]"
+                        >
+                          {currentUser.role === 'rider' ? 'Open My Run Sheet' : 'Open Dispatch Board'}
+                        </Link>
+                      </div>
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-slate-600">{currentUser.email}</p>
-                  </div>
-
-                  <div className="mt-1 space-y-0.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={toggleLocale}
-                      className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 sm:min-h-[36px]"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Languages className="h-4 w-4 text-brand-600" aria-hidden="true" />
-                        Language
-                      </span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-800">
-                        {locale === 'en' ? 'English → SW' : 'Kiswahili → EN'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={logout}
-                      className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 sm:min-h-[36px]"
-                    >
-                      <LogOut className="h-4 w-4" aria-hidden="true" />
-                      Sign out
-                    </button>
-                  </div>
+                  )}
                 </div>
               )}
+
+              {/* Compact Account Menu (contains Language switch + Profile + Sign out) */}
+              <div ref={accountMenuRef} className="relative shrink-0">
+                <button
+                  ref={accountTriggerRef}
+                  type="button"
+                  onClick={() => {
+                    setShowAccountMenu((v) => !v);
+                    setShowNotifications(false);
+                  }}
+                  aria-label="Account menu"
+                  aria-haspopup="menu"
+                  aria-expanded={showAccountMenu}
+                  className="flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 bg-white pl-1.5 pr-3 text-left transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 sm:min-h-[36px] sm:h-9 sm:pl-1 sm:pr-2.5"
+                >
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-900 text-[11px] font-bold text-white">
+                    {initialsOf(currentUser.full_name)}
+                  </span>
+                  <span className="hidden max-w-[140px] shrink-0 truncate whitespace-nowrap text-xs font-semibold text-slate-800 sm:block">
+                    {firstName}
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform ${showAccountMenu ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {showAccountMenu && (
+                  <div
+                    role="menu"
+                    aria-label="Account options"
+                    className="absolute right-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl ring-1 ring-slate-950/5"
+                  >
+                    <div className="border-b border-slate-100 px-2.5 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-sm font-bold text-slate-900">{currentUser.full_name}</p>
+                        <Badge variant={currentUser.role === 'admin' ? 'purple' : currentUser.role === 'rider' ? 'warning' : 'default'}>
+                          {roleLabel}
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-slate-600">{currentUser.email}</p>
+                    </div>
+
+                    <div className="mt-1 space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={toggleLocale}
+                        className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 sm:min-h-[36px]"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Languages className="h-4 w-4 text-brand-600" aria-hidden="true" />
+                          Language
+                        </span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-800">
+                          {locale === 'en' ? 'English → SW' : 'Kiswahili → EN'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={logout}
+                        className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 sm:min-h-[36px]"
+                      >
+                        <LogOut className="h-4 w-4" aria-hidden="true" />
+                        Sign out
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

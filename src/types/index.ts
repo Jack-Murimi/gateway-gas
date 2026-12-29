@@ -102,7 +102,9 @@ export interface Order {
   payment_method: PaymentMethod; payment_status: PaymentStatus; payment_reference?: string | null;
   rider_comment?: string | null; subtotal_kes: number; delivery_fee_kes: number; total_kes: number;
   affects_stock?: boolean;
-  assigned_at?: string | null; delivered_at?: string | null; created_at: string; updated_at?: string;
+  assigned_at?: string | null; delivered_at?: string | null;
+  scheduled_delivery_at?: string | null; delivery_notified_at?: string | null;
+  created_at: string; updated_at?: string;
   branch?: Branch; items?: OrderItem[]; rider?: StaffProfile; sales_rep?: StaffProfile;
 }
 export interface ShiftZReport {

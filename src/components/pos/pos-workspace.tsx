@@ -3,20 +3,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarClock,
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
+  Copy,
   FileText,
   MessageCircle,
+  MessageSquare,
   Package,
   Printer,
   RotateCcw,
   Wallet,
   X,
 } from 'lucide-react';
-import type { Branch, BranchInventory, Customer, OrderType, PaymentMethod, PaymentStatus, Product, StaffProfile } from '@/types';
+import type { Branch, BranchInventory, Customer, DeliveryStatus, OrderType, PaymentMethod, PaymentStatus, Product, StaffProfile } from '@/types';
 import { Button } from '@/components/ui/button';
+import { createClient } from '@/lib/supabase/client';
+import { findDuplicateReceipt, formatDuplicateReceiptMessage } from '@/lib/receipt-check';
 import { formatKES, normalizeKenyanPhone } from '@/lib/formatters';
+import {
+  buildDeliveryNotificationMessage,
+  buildDeliverySmsUrl,
+  buildDeliveryWhatsAppUrl,
+  buildScheduledTimestampEAT,
+  defaultScheduledSlotEAT,
+  formatScheduledDeliveryEAT,
+  todayDateEAT,
+} from '@/lib/scheduled-delivery';
 import { buildSaleCreatedAt, formatCutoffLabel, isDateBeforeStockCutoff } from '@/lib/stock-cutoff';
 import { fieldClass, labelClass } from './pos-ui';
 import { groupReturns, resizeReturns } from './pos-logic';
@@ -42,6 +57,8 @@ export interface PosSaleSubmission {
   delivery_address?: string;
   rider_ids: string[];
   vehicle_plate?: string | null;
+  deliver_later: boolean;
+  scheduled_delivery_at?: string | null;
   lpo_number?: string;
   sale_comment?: string;
   payment_method: PaymentMethod;
@@ -62,6 +79,7 @@ export interface PosSaleSubmission {
 }
 
 export interface CompletedSaleSummary {
+  orderId: string;
   orderNumber: string;
   receiptNumber: string;
   totalKes: number;
@@ -74,6 +92,15 @@ export interface CompletedSaleSummary {
   customerPhone?: string;
   branchName: string;
   createdAt: string;
+  isDelivery: boolean;
+  deliveryStatus: DeliveryStatus;
+  deliverLater: boolean;
+  scheduledDeliveryAt?: string | null;
+  deliveryEstate?: string | null;
+  deliveryAddress?: string | null;
+  assigneeName?: string | null;
+  assigneePhone?: string | null;
+  saleComment?: string | null;
   items: Array<{
     name: string;
     quantity: number;
@@ -87,6 +114,9 @@ interface PosDraft {
   receiptDate: string;
   receiptNumber: string;
   isDelivery: boolean;
+  deliverLater: boolean;
+  scheduledDate: string;
+  scheduledTime: string;
   customerId: string | null;
   locationId: string;
   riderId: string;
@@ -108,6 +138,7 @@ interface PosWorkspaceProps {
   isSubmitting: boolean;
   completedSale: CompletedSaleSummary | null;
   onStartNextSale: () => void;
+  onNotifyAssignee?: (orderId: string) => Promise<void> | void;
   onCartCountChange?: (count: number) => void;
 }
 
@@ -129,6 +160,7 @@ export function PosWorkspace({
   isSubmitting,
   completedSale,
   onStartNextSale,
+  onNotifyAssignee,
   onCartCountChange,
 }: PosWorkspaceProps) {
   const activeBranches = useMemo(() => branches.filter((b) => b.is_active !== false), [branches]);
@@ -146,6 +178,9 @@ export function PosWorkspace({
   const [receiptDate, setReceiptDate] = useState(today);
   const [receiptNumber, setReceiptNumber] = useState('');
   const [isDelivery, setIsDelivery] = useState(false);
+  const [deliverLater, setDeliverLater] = useState(false);
+  const [scheduledDate, setScheduledDate] = useState('');
+  const [scheduledTime, setScheduledTime] = useState('');
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [draftCustomerId, setDraftCustomerId] = useState<string | null>(null);
   const [locationId, setLocationId] = useState('');
@@ -158,6 +193,10 @@ export function PosWorkspace({
   const [showInvoiceConfirm, setShowInvoiceConfirm] = useState(false);
   const [formError, setFormError] = useState('');
   const [invalidField, setInvalidField] = useState<InvalidPosField>(null);
+  const [duplicateReceiptError, setDuplicateReceiptError] = useState('');
+  const [checkingReceipt, setCheckingReceipt] = useState(false);
+  const [notifiedOrderId, setNotifiedOrderId] = useState<string | null>(null);
+  const [copiedOrderId, setCopiedOrderId] = useState<string | null>(null);
   const [lastRemoved, setLastRemoved] = useState<{ line: PosLine; index: number } | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [draftHydrated, setDraftHydrated] = useState(false);
@@ -170,7 +209,41 @@ export function PosWorkspace({
 
   useModalDialog(showInvoiceConfirm, () => setShowInvoiceConfirm(false), invoiceDialogRef);
 
-  const activeRiders = staffList.filter((s) => s.role === 'rider' && s.approval_status === 'approved');
+  useEffect(() => {
+    setDuplicateReceiptError('');
+    const trimmed = receiptNumber.trim();
+    if (completedSale || !/^\d+$/.test(trimmed)) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const conflict = await findDuplicateReceipt(createClient(), trimmed, {
+          clientRequestId: requestIdRef.current,
+        });
+        if (active && conflict) {
+          setDuplicateReceiptError(formatDuplicateReceiptMessage(trimmed, conflict));
+        }
+      } catch {
+        // Ignore passive check errors; blocking check runs on Charge/Invoice.
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [receiptNumber, completedSale]);
+
+  const deliveryStaff = useMemo(
+    () =>
+      staffList
+        .filter((s) => s.approval_status === 'approved')
+        .sort((a, b) => {
+          const aRider = a.role === 'rider' ? 0 : 1;
+          const bRider = b.role === 'rider' ? 0 : 1;
+          if (aRider !== bRider) return aRider - bRider;
+          return a.full_name.localeCompare(b.full_name);
+        }),
+    [staffList],
+  );
   const canEditDate = ['admin', 'director', 'operator'].includes(currentUser.role);
   const total = cart.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
   const units = cart.reduce((sum, l) => sum + l.quantity, 0);
@@ -197,6 +270,12 @@ export function PosWorkspace({
         if (parsed.receiptDate) setReceiptDate(parsed.receiptDate);
         if (typeof parsed.receiptNumber === 'string') setReceiptNumber(parsed.receiptNumber.replace(/\D/g, ''));
         if (typeof parsed.isDelivery === 'boolean') setIsDelivery(parsed.isDelivery);
+        if (typeof parsed.deliverLater === 'boolean') {
+          setDeliverLater(parsed.deliverLater);
+          if (parsed.deliverLater) setIsDelivery(true);
+        }
+        if (typeof parsed.scheduledDate === 'string') setScheduledDate(parsed.scheduledDate);
+        if (typeof parsed.scheduledTime === 'string') setScheduledTime(parsed.scheduledTime);
         if (parsed.customerId) setDraftCustomerId(parsed.customerId);
         if (parsed.locationId) setLocationId(parsed.locationId);
         if (parsed.riderId) setRiderId(parsed.riderId);
@@ -232,6 +311,9 @@ export function PosWorkspace({
         receiptDate,
         receiptNumber,
         isDelivery,
+        deliverLater,
+        scheduledDate,
+        scheduledTime,
         customerId: customer?.id ?? draftCustomerId,
         locationId,
         riderId,
@@ -252,6 +334,9 @@ export function PosWorkspace({
     receiptDate,
     receiptNumber,
     isDelivery,
+    deliverLater,
+    scheduledDate,
+    scheduledTime,
     customer,
     draftCustomerId,
     locationId,
@@ -383,8 +468,33 @@ export function PosWorkspace({
   const chooseRider = (id: string) => {
     setRiderId(id);
     setInvalidField((prev) => (prev === 'rider' ? null : prev));
-    const plate = activeRiders.find((r) => r.id === id)?.vehicle_plate;
+    const plate = deliveryStaff.find((r) => r.id === id)?.vehicle_plate;
     setVehiclePlate(plate || '');
+  };
+
+  const handleModeChange = (delivery: boolean) => {
+    setIsDelivery(delivery);
+    if (!delivery) {
+      setDeliverLater(false);
+    }
+    setFormError('');
+    setInvalidField(null);
+  };
+
+  const handleDeliverLaterToggle = (later: boolean) => {
+    setDeliverLater(later);
+    if (later) {
+      setIsDelivery(true);
+      if (!scheduledDate || !scheduledTime) {
+        const slot = defaultScheduledSlotEAT();
+        if (!scheduledDate) setScheduledDate(slot.date);
+        if (!scheduledTime) setScheduledTime(slot.time);
+      }
+    }
+    setFormError('');
+    setInvalidField((prev) =>
+      prev === 'scheduledDate' || prev === 'scheduledTime' || prev === 'rider' ? null : prev,
+    );
   };
 
   const location = customer?.locations.find((l) => l.id === locationId);
@@ -404,6 +514,8 @@ export function PosWorkspace({
       customer: 'pos-customer-search',
       location: 'pos-delivery-location',
       rider: 'pos-delivery-rider',
+      scheduledDate: 'pos-scheduled-date',
+      scheduledTime: 'pos-scheduled-time',
     };
     const el = field ? document.getElementById(idMap[field]) : null;
     if (el) {
@@ -430,7 +542,16 @@ export function PosWorkspace({
     if (isDelivery) {
       if (!customer) return fail('Select a customer for delivery.', 'customer');
       if (!location) return fail('This customer has no saved delivery location.', 'location');
-      if (!riderId) return fail('Assign a rider for delivery.', 'rider');
+      if (!riderId) {
+        return fail(deliverLater ? 'Select the person to deliver this order.' : 'Assign a rider for delivery.', 'rider');
+      }
+    }
+    if (deliverLater) {
+      if (!scheduledDate) return fail('Select the scheduled delivery date.', 'scheduledDate');
+      if (!scheduledTime) return fail('Select the scheduled delivery time.', 'scheduledTime');
+      if (!buildScheduledTimestampEAT(scheduledDate, scheduledTime)) {
+        return fail('Enter a valid delivery date and time.', 'scheduledTime');
+      }
     }
     const used = new Map<string, number>();
     for (const l of cart) {
@@ -455,6 +576,7 @@ export function PosWorkspace({
     const phone = customer?.phones.find((p) => p.is_primary)?.phone_number || customer?.phones[0]?.phone_number;
     const normalizedPlate = vehiclePlate.trim().toUpperCase();
     const normalizedLpo = lpoNumber.trim().toUpperCase();
+    const scheduledIso = deliverLater ? buildScheduledTimestampEAT(scheduledDate, scheduledTime) : null;
     return {
       client_request_id: requestIdRef.current,
       branch_id: effectiveBranchId,
@@ -468,6 +590,8 @@ export function PosWorkspace({
       delivery_address: isDelivery ? location?.specific_address || undefined : undefined,
       rider_ids: isDelivery && riderId ? [riderId] : [],
       vehicle_plate: isDelivery ? normalizedPlate || null : null,
+      deliver_later: deliverLater,
+      scheduled_delivery_at: scheduledIso,
       lpo_number: normalizedLpo || undefined,
       sale_comment: saleComment.trim() || undefined,
       payment_method: payment.method,
@@ -507,11 +631,43 @@ export function PosWorkspace({
     });
   };
 
-  const openPayment = () => {
-    if (validate()) setShowPayment(true);
+  const verifyUniqueReceipt = async (): Promise<boolean> => {
+    const trimmed = receiptNumber.trim();
+    setCheckingReceipt(true);
+    try {
+      const conflict = await findDuplicateReceipt(createClient(), trimmed, {
+        clientRequestId: requestIdRef.current,
+      });
+      if (conflict) {
+        const msg = formatDuplicateReceiptMessage(trimmed, conflict);
+        setDuplicateReceiptError(msg);
+        setFormError(msg);
+        setInvalidField('receipt');
+        focusField('receipt');
+        return false;
+      }
+      setDuplicateReceiptError('');
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not verify receipt number uniqueness.';
+      setFormError(msg);
+      setInvalidField('receipt');
+      focusField('receipt');
+      return false;
+    } finally {
+      setCheckingReceipt(false);
+    }
   };
-  const requestInvoice = () => {
-    if (validate(true)) setShowInvoiceConfirm(true);
+
+  const openPayment = async () => {
+    if (!validate()) return;
+    if (!(await verifyUniqueReceipt())) return;
+    setShowPayment(true);
+  };
+  const requestInvoice = async () => {
+    if (!validate(true)) return;
+    if (!(await verifyUniqueReceipt())) return;
+    setShowInvoiceConfirm(true);
   };
   const confirmInvoice = async () => {
     setShowInvoiceConfirm(false);
@@ -525,6 +681,9 @@ export function PosWorkspace({
     setDraftCustomerId(null);
     setLocationId('');
     setIsDelivery(false);
+    setDeliverLater(false);
+    setScheduledDate('');
+    setScheduledTime('');
     setRiderId('');
     setVehiclePlate('');
     setReceiptNumber('');
@@ -532,6 +691,9 @@ export function PosWorkspace({
     setSaleComment('');
     setFormError('');
     setInvalidField(null);
+    setDuplicateReceiptError('');
+    setNotifiedOrderId(null);
+    setCopiedOrderId(null);
     setLastRemoved(null);
     setShowPayment(false);
     setShowInvoiceConfirm(false);
@@ -566,6 +728,52 @@ export function PosWorkspace({
       ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waLines)}`
       : `https://wa.me/?text=${encodeURIComponent(waLines)}`;
 
+    const notifyPayload = completedSale.deliverLater
+      ? {
+          assigneeName: completedSale.assigneeName,
+          scheduledDeliveryAt: completedSale.scheduledDeliveryAt,
+          receiptNumber: completedSale.receiptNumber,
+          orderNumber: completedSale.orderNumber,
+          customerName: completedSale.customerName,
+          customerPhone: completedSale.customerPhone,
+          deliveryEstate: completedSale.deliveryEstate,
+          deliveryAddress: completedSale.deliveryAddress,
+          branchName: completedSale.branchName,
+          items: completedSale.items.map((it) => ({
+            name: it.name,
+            quantity: it.quantity,
+            orderType: it.orderType,
+          })),
+          totalKes: completedSale.totalKes,
+          paymentStatus: completedSale.paymentStatus,
+          paymentMethod: completedSale.paymentMethod,
+          comment: completedSale.saleComment,
+        }
+      : null;
+    const riderWaUrl = notifyPayload ? buildDeliveryWhatsAppUrl(completedSale.assigneePhone, notifyPayload) : null;
+    const riderSmsUrl = notifyPayload ? buildDeliverySmsUrl(completedSale.assigneePhone, notifyPayload) : null;
+    const scheduledLabel = formatScheduledDeliveryEAT(completedSale.scheduledDeliveryAt);
+    const hasNotified = notifiedOrderId === completedSale.orderId;
+    const hasCopied = copiedOrderId === completedSale.orderId;
+
+    const handleNotifyClick = () => {
+      setNotifiedOrderId(completedSale.orderId);
+      if (onNotifyAssignee) {
+        void onNotifyAssignee(completedSale.orderId);
+      }
+    };
+
+    const handleCopyAlert = async () => {
+      if (!notifyPayload) return;
+      try {
+        await navigator.clipboard.writeText(buildDeliveryNotificationMessage(notifyPayload));
+        setCopiedOrderId(completedSale.orderId);
+        window.setTimeout(() => setCopiedOrderId((prev) => (prev === completedSale.orderId ? null : prev)), 2500);
+      } catch {
+        // Ignore clipboard errors in restricted browsers
+      }
+    };
+
     return (
       <>
         <div className="fixed inset-0 z-[9999] hidden bg-white p-4 font-mono text-xs text-black print:block">
@@ -583,6 +791,9 @@ export function PosWorkspace({
               <div>Customer: {completedSale.customerName}</div>
               {completedSale.customerPhone && completedSale.customerPhone !== '+254700000000' && (
                 <div>Phone: {completedSale.customerPhone}</div>
+              )}
+              {completedSale.deliverLater && scheduledLabel && (
+                <div>Scheduled Delivery: {scheduledLabel} EAT</div>
               )}
             </div>
             <div className="space-y-1 border-t border-dashed pt-2">
@@ -655,6 +866,16 @@ export function PosWorkspace({
                       : 'Unpaid Invoice'}
                 </dd>
               </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-600">Delivery</dt>
+                <dd className={completedSale.deliverLater ? 'text-right font-semibold text-amber-800' : 'font-semibold text-emerald-800'}>
+                  {completedSale.deliverLater
+                    ? scheduledLabel
+                      ? `Scheduled · ${scheduledLabel} EAT`
+                      : 'To be delivered later'
+                    : 'Delivered'}
+                </dd>
+              </div>
               {completedSale.paymentReference && (
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-600">Reference</dt>
@@ -665,6 +886,64 @@ export function PosWorkspace({
               )}
             </dl>
 
+            {completedSale.deliverLater && riderWaUrl && (
+              <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-left">
+                <div className="flex items-start gap-2">
+                  <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-amber-950">Notify delivery person</p>
+                    <p className="mt-0.5 text-xs text-amber-900">
+                      Assigned to <strong>{completedSale.assigneeName || 'Delivery staff'}</strong>
+                      {scheduledLabel ? ` for ${scheduledLabel} EAT` : ''}.
+                      {completedSale.deliveryEstate ? ` Location: ${completedSale.deliveryEstate}.` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <a
+                    href={riderWaUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={handleNotifyClick}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800"
+                  >
+                    <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Notify via WhatsApp
+                  </a>
+                  {riderSmsUrl && (
+                    <a
+                      href={riderSmsUrl}
+                      onClick={handleNotifyClick}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                    >
+                      <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      Send SMS
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAlert()}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                  >
+                    {hasCopied ? <Check className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" /> : <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                    {hasCopied ? 'Copied!' : 'Copy alert'}
+                  </button>
+                </div>
+
+                {hasNotified && (
+                  <p className="mt-2 text-xs font-semibold text-emerald-800">
+                    Notification opened for {completedSale.assigneeName || 'delivery person'}.
+                  </p>
+                )}
+                {!completedSale.assigneePhone && (
+                  <p className="mt-2 text-[11px] text-amber-900">
+                    No phone number is saved on this staff profile — WhatsApp will let you pick their contact.
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="mt-4 grid grid-cols-2 gap-2">
               <a
                 href={waUrl}
@@ -673,7 +952,7 @@ export function PosWorkspace({
                 className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100"
               >
                 <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                WhatsApp
+                {completedSale.deliverLater ? 'WhatsApp receipt' : 'WhatsApp'}
               </a>
               <Button type="button" variant="outline" size="md" onClick={() => window.print()}>
                 <Printer className="h-4 w-4" aria-hidden="true" />
@@ -690,7 +969,8 @@ export function PosWorkspace({
     );
   }
 
-  const canCharge = cart.length > 0 && !isSubmitting;
+  const canCharge = cart.length > 0 && !isSubmitting && !checkingReceipt;
+  const scheduledSidebarIso = deliverLater ? buildScheduledTimestampEAT(scheduledDate, scheduledTime) : null;
   const actions = (
     <div className="flex gap-2">
       {customer && (
@@ -729,16 +1009,22 @@ export function PosWorkspace({
         canEditDate={canEditDate}
         isHistorical={isHistoricalSale}
         invalidField={invalidField}
+        receiptError={duplicateReceiptError}
         customers={customers}
         customer={customer}
         isDelivery={isDelivery}
+        deliverLater={deliverLater}
+        scheduledDate={scheduledDate}
+        scheduledTime={scheduledTime}
+        minScheduledDate={todayDateEAT()}
         locationId={locationId}
-        riders={activeRiders}
+        riders={deliveryStaff}
         riderId={riderId}
         vehiclePlate={vehiclePlate}
         onBranch={changeBranch}
         onReceipt={(val) => {
           setReceiptNumber(val);
+          setDuplicateReceiptError('');
           if (invalidField === 'receipt' && val.trim()) {
             setInvalidField(null);
             setFormError('');
@@ -746,7 +1032,22 @@ export function PosWorkspace({
         }}
         onDate={setReceiptDate}
         onSelect={chooseCustomer}
-        onMode={setIsDelivery}
+        onMode={handleModeChange}
+        onDeliverLater={handleDeliverLaterToggle}
+        onScheduledDate={(d) => {
+          setScheduledDate(d);
+          if (invalidField === 'scheduledDate') {
+            setInvalidField(null);
+            setFormError('');
+          }
+        }}
+        onScheduledTime={(t) => {
+          setScheduledTime(t);
+          if (invalidField === 'scheduledTime') {
+            setInvalidField(null);
+            setFormError('');
+          }
+        }}
         onLocation={setLocationId}
         onRider={chooseRider}
         onVehicle={setVehiclePlate}
@@ -863,9 +1164,16 @@ export function PosWorkspace({
               </span>
               <span className="text-xl font-bold tabular-nums text-slate-950">{formatKES(total)}</span>
             </div>
-            {isDelivery && (
+            {deliverLater ? (
+              <p className="mb-3 flex items-center gap-1.5 text-xs font-medium text-amber-800">
+                <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Scheduled{scheduledSidebarIso ? ` · ${formatScheduledDeliveryEAT(scheduledSidebarIso)} EAT` : ''}
+                </span>
+              </p>
+            ) : (
               <p className="mb-3 text-xs font-medium text-emerald-800">
-                Delivery{location ? ` to ${location.estate}` : ''}
+                {isDelivery ? `Delivery${location ? ` to ${location.estate}` : ''} · Delivered` : 'Sale · Delivered'}
               </p>
             )}
             {formError && (
@@ -889,7 +1197,13 @@ export function PosWorkspace({
         <div className="mb-1.5 flex items-baseline justify-between text-xs text-slate-700">
           <span>
             {units} {units === 1 ? 'unit' : 'units'}
-            {isDelivery ? ' · Delivery' : ''}
+            {deliverLater
+              ? scheduledSidebarIso
+                ? ` · Scheduled ${formatScheduledDeliveryEAT(scheduledSidebarIso)}`
+                : ' · Scheduled'
+              : isDelivery
+                ? ' · Delivery (Delivered)'
+                : ' · Delivered'}
           </span>
           <span className="text-base font-bold tabular-nums text-slate-950">{formatKES(total)}</span>
         </div>

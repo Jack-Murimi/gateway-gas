@@ -23,6 +23,12 @@ import { createClient } from '@/lib/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
 import { setDemoSessionCookies, clearDemoSessionCookies } from '@/lib/demo-mode';
 import { normalizeKenyanPhone } from '@/lib/formatters';
+import {
+  findDuplicateReceipt,
+  formatDuplicateReceiptMessage,
+  normalizeReceiptNumber,
+} from '@/lib/receipt-check';
+import { embedScheduledTag, stripScheduledTag } from '@/lib/scheduled-delivery';
 import { clearCustomerCache, prepareCustomerCache, readCachedCustomers, syncCustomerCache, upsertCachedCustomer, patchCachedCustomer } from '@/lib/customer-cache';
 
 interface CreateOrderParams {
@@ -38,6 +44,8 @@ interface CreateOrderParams {
   delivery_address?: string;
   rider_ids?: string[];
   vehicle_plate?: string | null;
+  deliver_later?: boolean;
+  scheduled_delivery_at?: string | null;
   lpo_number?: string | null;
   sale_comment?: string | null;
   payment_method: PaymentMethod;
@@ -121,6 +129,7 @@ interface StoreContextType {
   assignRider: (orderId: string, riderId: string) => Promise<void>;
   updateDeliveryStatus: (orderId: string, status: DeliveryStatus, comment?: string) => Promise<void>;
   updateRiderComment: (orderId: string, comment: string) => Promise<void>;
+  markDeliveryNotified: (orderId: string) => Promise<void>;
   refreshLiveData: () => Promise<void>;
   createBranch: (name: string, code: string, location_estate: string, contact_phone: string) => Promise<void>;
   createShiftReport: (data: {
@@ -477,6 +486,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const createOrder = async (params: CreateOrderParams): Promise<Order> => {
     const supabase = createClient();
 
+    const trimmedReceipt = normalizeReceiptNumber(params.receipt_number);
+    if (trimmedReceipt) {
+      const conflict = await findDuplicateReceipt(supabase, trimmedReceipt, {
+        clientRequestId: params.client_request_id,
+      });
+      if (conflict) {
+        throw new Error(formatDuplicateReceiptMessage(trimmedReceipt, conflict));
+      }
+    }
+
     const p_order = {
       client_request_id: params.client_request_id || null,
       customer_id: params.customer_id || null,
@@ -484,6 +503,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       is_pos_walkin: params.is_pos_walkin,
       rider_ids: params.rider_ids || [],
       vehicle_plate: params.vehicle_plate || null,
+      deliver_later: Boolean(params.deliver_later),
+      scheduled_delivery_at: params.deliver_later ? params.scheduled_delivery_at || null : null,
       receipt_number: params.receipt_number || null,
       lpo_number: params.lpo_number || null,
       sale_comment: params.sale_comment || null,
@@ -522,23 +543,67 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       throw new Error(error?.message || 'Failed to record sale.');
     }
 
-    await fetchLiveData();
-    const { data: refreshed } = await supabase
+    let { data: refreshed } = await supabase
       .from('orders')
       .select('*, items:order_items(*)')
       .eq('id', orderId)
       .single();
 
     if (!refreshed) {
+      await fetchLiveData();
       throw new Error('Sale recorded, but could not reload order details.');
     }
+
+    // Backwards-compatible fallback when live DB runs pre-migration create_pos_order
+    const fallbackPatch: Record<string, unknown> = {};
+    const nowIso = new Date().toISOString();
+    const effectiveCreatedAt = params.created_at || (refreshed as Order).created_at || nowIso;
+    if (!params.deliver_later && (refreshed as Order).delivery_status !== 'delivered') {
+      fallbackPatch.delivery_status = 'delivered';
+      fallbackPatch.delivered_at = effectiveCreatedAt;
+      fallbackPatch.assigned_at = params.rider_ids?.length ? effectiveCreatedAt : null;
+    } else if (params.deliver_later) {
+      if ((refreshed as Order).delivery_status === 'delivered') {
+        fallbackPatch.delivery_status = params.rider_ids?.length ? 'assigned' : 'pending';
+        fallbackPatch.delivered_at = null;
+        fallbackPatch.assigned_at = params.rider_ids?.length ? nowIso : null;
+      }
+      if (params.scheduled_delivery_at && !(refreshed as Order).scheduled_delivery_at) {
+        fallbackPatch.sale_comment = embedScheduledTag(params.sale_comment, params.scheduled_delivery_at);
+      }
+    }
+
+    if (Object.keys(fallbackPatch).length > 0) {
+      await supabase
+        .from('orders')
+        .update({ ...fallbackPatch, updated_at: nowIso })
+        .eq('id', orderId);
+      const { data: patched } = await supabase
+        .from('orders')
+        .select('*, items:order_items(*)')
+        .eq('id', orderId)
+        .single();
+      if (patched) refreshed = patched;
+    }
+
+    await fetchLiveData();
     return refreshed as Order;
   };
 
   const updateOrder = async (params: UpdateOrderParams): Promise<Order> => {
     const supabase = createClient();
 
-    const p_order = {
+    const trimmedReceipt = normalizeReceiptNumber(params.receipt_number);
+    if (trimmedReceipt) {
+      const conflict = await findDuplicateReceipt(supabase, trimmedReceipt, {
+        excludeOrderId: params.order_id,
+      });
+      if (conflict) {
+        throw new Error(formatDuplicateReceiptMessage(trimmedReceipt, conflict));
+      }
+    }
+
+    const p_order: Record<string, unknown> = {
       customer_id: params.customer_id || null,
       branch_id: params.branch_id,
       is_pos_walkin: params.is_pos_walkin,
@@ -558,6 +623,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       delivery_fee_kes: params.delivery_fee_kes,
       created_at: params.created_at,
     };
+    if (params.deliver_later !== undefined) {
+      p_order.deliver_later = Boolean(params.deliver_later);
+      p_order.scheduled_delivery_at = params.deliver_later ? params.scheduled_delivery_at || null : null;
+    }
 
     const p_items = params.items.map((item) => ({
       product_id: item.product_id,
@@ -580,16 +649,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       throw new Error(error?.message || 'Failed to update sale record.');
     }
 
-    await fetchLiveData();
-    const { data: refreshed } = await supabase
+    let { data: refreshed } = await supabase
       .from('orders')
       .select('*, items:order_items(*)')
       .eq('id', updatedId)
       .single();
 
     if (!refreshed) {
+      await fetchLiveData();
       throw new Error('Sale updated, but could not reload order details.');
     }
+
+    // Backwards-compatible fallback when live DB runs pre-migration update_pos_order
+    if (params.deliver_later !== undefined) {
+      const fallbackPatch: Record<string, unknown> = {};
+      const nowIso = new Date().toISOString();
+      const currentOrder = refreshed as Order;
+      if (params.deliver_later === false) {
+        if (currentOrder.delivery_status !== 'delivered') {
+          fallbackPatch.delivery_status = 'delivered';
+          fallbackPatch.delivered_at = currentOrder.delivered_at || params.created_at;
+        }
+        const cleanedComment = stripScheduledTag(currentOrder.sale_comment);
+        if (cleanedComment !== (currentOrder.sale_comment || '').trim()) {
+          fallbackPatch.sale_comment = cleanedComment || null;
+        }
+      } else {
+        if (currentOrder.delivery_status === 'delivered') {
+          fallbackPatch.delivery_status = params.rider_ids?.length ? 'assigned' : 'pending';
+          fallbackPatch.delivered_at = null;
+          fallbackPatch.assigned_at = params.rider_ids?.length ? currentOrder.assigned_at || nowIso : null;
+        }
+        if (params.scheduled_delivery_at && !currentOrder.scheduled_delivery_at) {
+          fallbackPatch.sale_comment = embedScheduledTag(params.sale_comment, params.scheduled_delivery_at);
+        }
+      }
+
+      if (Object.keys(fallbackPatch).length > 0) {
+        await supabase
+          .from('orders')
+          .update({ ...fallbackPatch, updated_at: nowIso })
+          .eq('id', updatedId);
+        const { data: patched } = await supabase
+          .from('orders')
+          .select('*, items:order_items(*)')
+          .eq('id', updatedId)
+          .single();
+        if (patched) refreshed = patched;
+      }
+    }
+
+    await fetchLiveData();
     return refreshed as Order;
   };
 
@@ -864,6 +974,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     await fetchLiveData();
   };
 
+  const markDeliveryNotified = async (orderId: string) => {
+    const nowIso = new Date().toISOString();
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, delivery_notified_at: nowIso, updated_at: nowIso } : o)),
+    );
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('orders')
+        .update({ delivery_notified_at: nowIso, updated_at: nowIso })
+        .eq('id', orderId);
+      if (error) {
+        const missingCol =
+          error.code === 'PGRST204' ||
+          error.code === '42703' ||
+          /delivery_notified_at/i.test(error.message || '');
+        if (!missingCol) {
+          console.warn('Could not persist delivery_notified_at:', error.message);
+        }
+      }
+    } catch (e) {
+      console.warn('Could not persist delivery_notified_at:', e);
+    }
+  };
+
   const createBranch = async (name: string, code: string, location_estate: string, contact_phone: string) => {
     const supabase = createClient();
     const { error } = await supabase.from('branches').insert({ name, code, location_estate, contact_phone, is_active: true });
@@ -1040,6 +1175,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         assignRider,
         updateDeliveryStatus,
         updateRiderComment,
+        markDeliveryNotified,
         refreshLiveData: fetchLiveData,
         createBranch,
         createShiftReport,

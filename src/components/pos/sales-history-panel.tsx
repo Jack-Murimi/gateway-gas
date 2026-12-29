@@ -2,12 +2,19 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Ban, CreditCard, Download, Pencil, Printer, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Ban, CalendarClock, CreditCard, Download, MessageCircle, Pencil, Printer, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import type { Branch, Order, PaymentMethod, StaffProfile } from '@/types';
 import { createClient } from '@/lib/supabase/client';
+import { useStore } from '@/context/store-context';
 import { useToast } from '@/components/ui/toast';
 import { formatKES } from '@/lib/formatters';
 import { buildSalesCsv } from '@/lib/finance';
+import {
+  buildDeliveryWhatsAppUrl,
+  formatScheduledDeliveryEAT,
+  getOrderScheduledAt,
+  stripScheduledTag,
+} from '@/lib/scheduled-delivery';
 import { PAYMENT_METHODS } from './pos-ui';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PosEditSaleModal } from './pos-edit-sale-modal';
@@ -39,6 +46,7 @@ interface Props {
 }
 
 export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMutated }: Props) {
+  const { staffList, markDeliveryNotified } = useStore();
   const { showError, showSuccess } = useToast();
   const canVoid = ['admin', 'director', 'operator'].includes(currentUser.role);
   const canEdit = ['admin', 'director'].includes(currentUser.role);
@@ -413,6 +421,32 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
               const branchName = pick(order.branch_ref)?.name || '—';
               const cancelled = order.delivery_status === 'cancelled';
               const unpaid = !cancelled && order.payment_status !== 'paid';
+              const isPendingDelivery = !cancelled && order.delivery_status !== 'delivered';
+              const scheduledAt = isPendingDelivery ? getOrderScheduledAt(order) : null;
+              const assigneeId = order.rider_id || order.rider_ids?.[0] || '';
+              const assignee = assigneeId ? staffList.find((s) => s.id === assigneeId) : undefined;
+              const notifyUrl = isPendingDelivery
+                ? buildDeliveryWhatsAppUrl(assignee?.phone, {
+                    assigneeName: assignee?.full_name || 'Rider',
+                    scheduledDeliveryAt: scheduledAt,
+                    receiptNumber: order.receipt_number,
+                    orderNumber: order.order_number,
+                    customerName: order.customer_name,
+                    customerPhone: order.customer_phone,
+                    deliveryEstate: order.delivery_estate,
+                    deliveryAddress: order.delivery_address,
+                    branchName: branchName === '—' ? null : branchName,
+                    items: (order.items || []).map((it) => ({
+                      name: `${it.outgoing_brand}${it.cylinder_size_kg ? ` ${it.cylinder_size_kg}kg` : ''}`,
+                      quantity: it.quantity,
+                      orderType: it.order_type,
+                    })),
+                    totalKes: Number(order.total_kes || 0),
+                    paymentStatus: order.payment_status,
+                    paymentMethod: order.payment_method,
+                    comment: stripScheduledTag(order.sale_comment),
+                  })
+                : null;
 
               return (
                 <article
@@ -445,6 +479,15 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
                           </span>
                         )}
                       </div>
+                      {isPendingDelivery && (
+                        <div className="mt-1 inline-flex flex-wrap items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                          <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>
+                            {scheduledAt ? `${formatScheduledDeliveryEAT(scheduledAt)} EAT` : 'Pending delivery'}
+                            {assignee ? ` · ${assignee.full_name}` : ''}
+                          </span>
+                        </div>
+                      )}
                       <p className="mt-0.5 text-xs text-slate-600">
                         {new Date(order.created_at).toLocaleString('en-KE', {
                           dateStyle: 'short',
@@ -493,6 +536,18 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
                       <Printer className="h-4 w-4" aria-hidden="true" />
                       Print
                     </button>
+                    {notifyUrl && (
+                      <a
+                        href={notifyUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => void markDeliveryNotified(order.id)}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                        Notify
+                      </a>
+                    )}
                     {canEdit && !cancelled && (
                       <button
                         type="button"
@@ -574,6 +629,32 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
                     const branchName = pick(order.branch_ref)?.name || '—';
                     const cancelled = order.delivery_status === 'cancelled';
                     const unpaid = !cancelled && order.payment_status !== 'paid';
+                    const isPendingDelivery = !cancelled && order.delivery_status !== 'delivered';
+                    const scheduledAt = isPendingDelivery ? getOrderScheduledAt(order) : null;
+                    const assigneeId = order.rider_id || order.rider_ids?.[0] || '';
+                    const assignee = assigneeId ? staffList.find((s) => s.id === assigneeId) : undefined;
+                    const notifyUrl = isPendingDelivery
+                      ? buildDeliveryWhatsAppUrl(assignee?.phone, {
+                          assigneeName: assignee?.full_name || 'Rider',
+                          scheduledDeliveryAt: scheduledAt,
+                          receiptNumber: order.receipt_number,
+                          orderNumber: order.order_number,
+                          customerName: order.customer_name,
+                          customerPhone: order.customer_phone,
+                          deliveryEstate: order.delivery_estate,
+                          deliveryAddress: order.delivery_address,
+                          branchName: branchName === '—' ? null : branchName,
+                          items: (order.items || []).map((it) => ({
+                            name: `${it.outgoing_brand}${it.cylinder_size_kg ? ` ${it.cylinder_size_kg}kg` : ''}`,
+                            quantity: it.quantity,
+                            orderType: it.order_type,
+                          })),
+                          totalKes: Number(order.total_kes || 0),
+                          paymentStatus: order.payment_status,
+                          paymentMethod: order.payment_method,
+                          comment: stripScheduledTag(order.sale_comment),
+                        })
+                      : null;
 
                     return (
                       <tr
@@ -617,6 +698,15 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
                           <div className="text-[11px] text-slate-600">
                             {order.is_pos_walkin ? 'Walk-in' : `Delivery · ${order.delivery_estate || ''}`}
                           </div>
+                          {isPendingDelivery && (
+                            <div className="mt-0.5 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              <CalendarClock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>
+                                {scheduledAt ? `${formatScheduledDeliveryEAT(scheduledAt)} EAT` : 'Pending delivery'}
+                                {assignee ? ` · ${assignee.full_name}` : ''}
+                              </span>
+                            </div>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-2 py-2 font-medium text-slate-700">{branchName}</td>
                         <td className="px-2 py-2">
@@ -667,6 +757,18 @@ export function SalesHistoryPanel({ branches, currentUser, onCancelOrder, onMuta
                             >
                               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
+                            {notifyUrl && (
+                              <a
+                                href={notifyUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={() => void markDeliveryNotified(order.id)}
+                                title={`Notify ${assignee?.full_name || 'delivery person'} via WhatsApp`}
+                                className="inline-flex h-8 items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" /> Notify
+                              </a>
+                            )}
                             {canEdit && !cancelled && (
                               <button
                                 type="button"

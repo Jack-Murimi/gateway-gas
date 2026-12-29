@@ -9,6 +9,7 @@ import {
   Navigation,
   CheckCircle2,
   Clock,
+  CalendarClock,
   Send,
   Trophy,
   AlertCircle,
@@ -21,6 +22,7 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/toast';
 import { formatKES, displayKenyanPhone, formatShortDate } from '@/lib/formatters';
+import { formatScheduledDeliveryEAT, getOrderScheduledAt } from '@/lib/scheduled-delivery';
 
 export default function RiderPage() {
   const { currentUser, orders, leaderboard, updateDeliveryStatus, updateRiderComment } = useStore();
@@ -45,9 +47,13 @@ export default function RiderPage() {
 
   // Filter orders assigned to this rider
   const myDeliveries = orders.filter((o) => o.rider_id === currentUser.id || o.rider_ids?.includes(currentUser.id));
-  const activeDeliveries = myDeliveries.filter(
-    (o) => o.delivery_status !== 'delivered' && o.delivery_status !== 'cancelled'
-  );
+  const activeDeliveries = myDeliveries
+    .filter((o) => o.delivery_status !== 'delivered' && o.delivery_status !== 'cancelled')
+    .sort((a, b) => {
+      const aKey = getOrderScheduledAt(a) || a.assigned_at || a.created_at;
+      const bKey = getOrderScheduledAt(b) || b.assigned_at || b.created_at;
+      return new Date(aKey).getTime() - new Date(bKey).getTime();
+    });
   const completedDeliveries = myDeliveries.filter((o) => o.delivery_status === 'delivered');
   const myLeaderboardStats = leaderboard.find((e) => e.rider_id === currentUser.id);
 
@@ -154,6 +160,7 @@ export default function RiderPage() {
             </div>
           ) : (
             activeDeliveries.map((order) => {
+              const scheduledAt = getOrderScheduledAt(order);
               const mapsQuery = encodeURIComponent(
                 `${order.delivery_address || ''}, ${order.delivery_estate || ''}, Nairobi`
               );
@@ -175,6 +182,13 @@ export default function RiderPage() {
                       {order.delivery_status === 'in_transit' ? 'On the Way' : 'Assigned to You'}
                     </Badge>
                   </div>
+
+                  {scheduledAt && (
+                    <div className="flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950">
+                      <CalendarClock className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                      <span>Scheduled for {formatScheduledDeliveryEAT(scheduledAt)} EAT</span>
+                    </div>
+                  )}
 
                   {/* Customer & Location */}
                   <div className="space-y-2">

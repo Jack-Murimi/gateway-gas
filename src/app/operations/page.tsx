@@ -9,6 +9,8 @@ import {
   Phone,
   MapPin,
   Clock,
+  CalendarClock,
+  MessageCircle,
   CheckCircle2,
   AlertCircle,
   Filter,
@@ -19,9 +21,15 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/toast';
 import { formatKES, formatShortDate, displayKenyanPhone } from '@/lib/formatters';
+import {
+  buildDeliveryWhatsAppUrl,
+  formatScheduledDeliveryEAT,
+  getOrderScheduledAt,
+  stripScheduledTag,
+} from '@/lib/scheduled-delivery';
 
 export default function OperationsPage() {
-  const { currentUser, branches, orders, staffList, assignRider, updateDeliveryStatus } = useStore();
+  const { currentUser, branches, orders, staffList, assignRider, updateDeliveryStatus, markDeliveryNotified } = useStore();
   const { showSuccess, showError } = useToast();
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
 
@@ -37,7 +45,9 @@ export default function OperationsPage() {
     );
   }
 
-  const approvedRiders = staffList.filter((s) => s.role === 'rider' && s.approval_status === 'approved');
+  const approvedStaff = staffList.filter((s) => s.approval_status === 'approved');
+  const approvedRiders = approvedStaff.filter((s) => s.role === 'rider');
+  const otherApprovedStaff = approvedStaff.filter((s) => s.role !== 'rider');
 
   // Filter delivery orders (exclude counter walk-ins)
   const deliveryOrders = orders.filter((o) => {
@@ -46,10 +56,12 @@ export default function OperationsPage() {
     return o.delivery_status !== 'delivered' && o.delivery_status !== 'cancelled';
   });
 
-  // Sort OLDEST FIRST so oldest waiting customer orders are expedited first!
-  const sortedOrders = [...deliveryOrders].sort(
-    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-  );
+  // Sort scheduled deliveries earliest first, falling back to created_at
+  const sortedOrders = [...deliveryOrders].sort((a, b) => {
+    const aKey = getOrderScheduledAt(a) || a.created_at;
+    const bKey = getOrderScheduledAt(b) || b.created_at;
+    return new Date(aKey).getTime() - new Date(bKey).getTime();
+  });
 
   const pendingOrders = sortedOrders.filter((o) => o.delivery_status === 'pending');
   const assignedOrders = sortedOrders.filter((o) => o.delivery_status === 'assigned');
@@ -59,8 +71,8 @@ export default function OperationsPage() {
     if (!riderId) return;
     try {
       await assignRider(orderId, riderId);
-      const rider = approvedRiders.find((r) => r.id === riderId);
-      showSuccess(`Order assigned to ${rider?.full_name || 'Rider'}`);
+      const assignee = approvedStaff.find((r) => r.id === riderId);
+      showSuccess(`Order assigned to ${assignee?.full_name || 'Staff'}`);
     } catch (e) {
       showError(e instanceof Error ? e.message : 'Failed to assign rider.');
     }
@@ -77,6 +89,31 @@ export default function OperationsPage() {
 
   const renderOrderCard = (order: typeof orders[0]) => {
     const branch = branches.find((b) => b.id === order.branch_id);
+    const scheduledAt = getOrderScheduledAt(order);
+    const assigneeId = order.rider_id || order.rider_ids?.[0] || '';
+    const assignee = assigneeId ? approvedStaff.find((s) => s.id === assigneeId) : undefined;
+    const notifyUrl = assigneeId
+      ? buildDeliveryWhatsAppUrl(assignee?.phone, {
+          assigneeName: assignee?.full_name || 'Rider',
+          scheduledDeliveryAt: scheduledAt,
+          receiptNumber: order.receipt_number,
+          orderNumber: order.order_number,
+          customerName: order.customer_name,
+          customerPhone: order.customer_phone,
+          deliveryEstate: order.delivery_estate,
+          deliveryAddress: order.delivery_address,
+          branchName: branch?.name || null,
+          items: (order.items || []).map((item) => ({
+            name: `${item.outgoing_brand}${item.cylinder_size_kg ? ` ${item.cylinder_size_kg}kg` : ''}`,
+            quantity: item.quantity,
+            orderType: item.order_type,
+          })),
+          totalKes: Number(order.total_kes || 0),
+          paymentStatus: order.payment_status,
+          paymentMethod: order.payment_method,
+          comment: stripScheduledTag(order.sale_comment),
+        })
+      : null;
 
     return (
       <div
@@ -94,6 +131,13 @@ export default function OperationsPage() {
           </div>
           <span className="text-xs font-bold text-slate-400 shrink-0">{formatShortDate(order.created_at)}</span>
         </div>
+
+        {scheduledAt && (
+          <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-950">
+            <CalendarClock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+            <span>Scheduled: {formatScheduledDeliveryEAT(scheduledAt)} EAT</span>
+          </div>
+        )}
 
         <div>
           <div className="text-sm font-black text-slate-900">{order.customer_name}</div>
@@ -113,22 +157,49 @@ export default function OperationsPage() {
           ))}
         </div>
 
-        {/* Rider Assignment Dropdown */}
+        {/* Rider / Staff Assignment Dropdown */}
         <div className="pt-1">
-          <label className="block text-[11px] font-bold text-slate-500 mb-1">Assigned Motorbike Rider</label>
+          <label className="block text-[11px] font-bold text-slate-500 mb-1">Assigned Delivery Person</label>
           <select
-            value={order.rider_id || ''}
+            value={assigneeId}
             onChange={(e) => void handleAssign(order.id, e.target.value)}
             className="w-full min-h-[44px] text-xs font-bold px-2.5 bg-slate-50 border-2 border-slate-300 rounded-xl focus:border-orange-500 focus:outline-none"
           >
-            <option value="">-- Choose Rider to Dispatch --</option>
-            {approvedRiders.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.full_name} ({r.vehicle_plate || 'Bike'})
-              </option>
-            ))}
+            <option value="">-- Choose Person to Dispatch --</option>
+            {approvedRiders.length > 0 && (
+              <optgroup label="Riders">
+                {approvedRiders.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.full_name} ({r.vehicle_plate || 'Bike'})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {otherApprovedStaff.length > 0 && (
+              <optgroup label="Other Staff">
+                {otherApprovedStaff.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.full_name} ({s.role.replace('_', ' ')})
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
+
+        {/* WhatsApp Notify Action */}
+        {notifyUrl && (order.delivery_status === 'assigned' || order.delivery_status === 'in_transit') && (
+          <a
+            href={notifyUrl}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => void markDeliveryNotified(order.id)}
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+          >
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Notify {assignee?.full_name || 'Rider'} (WhatsApp)</span>
+          </a>
+        )}
 
         {/* Quick Status Action Button */}
         {order.delivery_status === 'assigned' && (

@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock3,
+  CalendarClock,
   Package,
   Building2,
   Users,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { buttonClasses } from '@/components/ui/button';
 import { formatKES } from '@/lib/formatters';
+import { formatScheduledDeliveryEAT, getOrderScheduledAt } from '@/lib/scheduled-delivery';
 import { translations } from '@/lib/i18n';
 import { useLocale } from '@/lib/use-locale';
 import { LOW_STOCK_CYLINDER_THRESHOLD, toNairobiDateKey } from '@/lib/dashboard/aggregates';
@@ -320,8 +322,13 @@ export default function HomePage() {
     );
     const activeJobs = myDeliveries
       .filter((order) => order.delivery_status === 'assigned' || order.delivery_status === 'in_transit')
-      .sort((a, b) => (a.assigned_at || a.created_at).localeCompare(b.assigned_at || b.created_at));
+      .sort((a, b) =>
+        (getOrderScheduledAt(a) || a.assigned_at || a.created_at).localeCompare(
+          getOrderScheduledAt(b) || b.assigned_at || b.created_at,
+        ),
+      );
     const currentJob = activeJobs[0];
+    const currentJobScheduledAt = currentJob ? getOrderScheduledAt(currentJob) : null;
     const completedToday = myDeliveries.filter(
       (order) =>
         order.delivery_status === 'delivered' &&
@@ -345,6 +352,12 @@ export default function HomePage() {
               <span className="text-xs font-medium uppercase tracking-wide text-brand-800">Next delivery</span>
               <StatusPill status={currentJob.delivery_status} />
             </div>
+            {currentJobScheduledAt && (
+              <p className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-950">
+                <CalendarClock className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                Scheduled: {formatScheduledDeliveryEAT(currentJobScheduledAt)} EAT
+              </p>
+            )}
             <h2 className="mt-2 text-lg font-semibold text-slate-950">{currentJob.customer_name}</h2>
             <p className="mt-1 text-sm text-slate-700">
               {currentJob.delivery_estate || 'Location not provided'}

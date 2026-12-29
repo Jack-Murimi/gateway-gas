@@ -1,13 +1,15 @@
 'use client';
 
 import { useState } from 'react';
-import { AlertCircle, Bike, ChevronDown, MapPin, Phone, Plus, Search, ShoppingBag, UserRound, X } from 'lucide-react';
+import { AlertCircle, Bike, CalendarClock, CheckCircle2, ChevronDown, MapPin, Phone, Plus, Search, ShoppingBag, UserRound, X } from 'lucide-react';
 import type { Branch, Customer, StaffProfile } from '@/types';
 import { Button } from '@/components/ui/button';
 import { rankCustomerSearch } from '@/lib/customer-cache';
+import { displayKenyanPhone } from '@/lib/formatters';
+import { buildScheduledTimestampEAT, formatScheduledDeliveryEAT } from '@/lib/scheduled-delivery';
 import { fieldBaseClass, fieldClass, labelClass } from './pos-ui';
 
-export type InvalidPosField = 'receipt' | 'customer' | 'location' | 'rider' | null;
+export type InvalidPosField = 'receipt' | 'customer' | 'location' | 'rider' | 'scheduledDate' | 'scheduledTime' | null;
 
 interface Props {
   idPrefix?: string;
@@ -19,9 +21,14 @@ interface Props {
   canEditDate: boolean;
   isHistorical?: boolean;
   invalidField?: InvalidPosField;
+  receiptError?: string;
   customers: Customer[];
   customer: Customer | null;
   isDelivery: boolean;
+  deliverLater: boolean;
+  scheduledDate: string;
+  scheduledTime: string;
+  minScheduledDate?: string;
   locationId: string;
   riders: StaffProfile[];
   riderId: string;
@@ -31,6 +38,9 @@ interface Props {
   onDate: (date: string) => void;
   onSelect: (customer: Customer | null) => void;
   onMode: (delivery: boolean) => void;
+  onDeliverLater: (later: boolean) => void;
+  onScheduledDate: (date: string) => void;
+  onScheduledTime: (time: string) => void;
   onLocation: (id: string) => void;
   onRider: (id: string) => void;
   onVehicle: (plate: string) => void;
@@ -140,14 +150,20 @@ export function PosCustomerPanel(p: Props) {
               pattern="[0-9]*"
               autoComplete="off"
               enterKeyHint="next"
-              aria-invalid={p.invalidField === 'receipt'}
+              aria-invalid={p.invalidField === 'receipt' || Boolean(p.receiptError)}
+              aria-describedby={p.receiptError ? `${prefix}-receipt-error` : undefined}
               className={`${fieldClass} font-mono font-semibold ${
-                p.invalidField === 'receipt' ? 'border-red-600 ring-2 ring-red-500/20' : ''
+                p.invalidField === 'receipt' || Boolean(p.receiptError) ? 'border-red-600 ring-2 ring-red-500/20' : ''
               }`}
               value={p.receiptNumber}
               onChange={(e) => p.onReceipt(e.target.value.replace(/\D/g, ''))}
               placeholder="e.g. 1042"
             />
+            {p.receiptError && (
+              <p id={`${prefix}-receipt-error`} role="alert" className="mt-1 text-[11px] font-medium leading-tight text-red-700">
+                {p.receiptError}
+              </p>
+            )}
           </div>
 
           <div className={metaExpanded ? 'grid grid-cols-2 gap-2 lg:contents' : 'hidden lg:contents'}>
@@ -402,79 +418,194 @@ export function PosCustomerPanel(p: Props) {
         </form>
       )}
 
-      {p.isDelivery && (
-        <div className="mt-2 grid grid-cols-1 gap-2 border-t border-slate-200 pt-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_130px]">
-          <div className="min-w-0 sm:col-span-2 lg:col-span-1">
-            <label htmlFor={`${prefix}-delivery-location`} className={labelClass}>
-              Delivery location
-            </label>
-            {!p.customer ? (
-              <p className="flex min-h-[44px] items-center gap-1.5 text-xs font-medium text-amber-800 md:h-9 md:min-h-0">
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Select a customer above
-              </p>
-            ) : p.customer.locations.length > 1 ? (
-              <select
-                id={`${prefix}-delivery-location`}
-                className={fieldClass}
-                value={p.locationId}
-                onChange={(e) => p.onLocation(e.target.value)}
-                aria-invalid={p.invalidField === 'location'}
-              >
-                {p.customer.locations.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.estate}
-                    {l.specific_address ? ` — ${l.specific_address}` : ''}
-                  </option>
-                ))}
-              </select>
-            ) : location ? (
-              <p id={`${prefix}-delivery-location`} className="flex min-h-[44px] items-center gap-1.5 text-sm text-slate-900 md:min-h-[36px] md:text-xs">
-                <MapPin className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
-                {location.estate}
-                {location.specific_address ? ` — ${location.specific_address}` : ''}
-              </p>
-            ) : (
-              <p className="flex min-h-[44px] items-center gap-1.5 text-xs font-medium text-red-700 md:min-h-[36px]">
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                No saved location
-              </p>
-            )}
-          </div>
-          <div className="min-w-0">
-            <label htmlFor={`${prefix}-delivery-rider`} className={labelClass}>
-              Rider *
-            </label>
-            <select
-              id={`${prefix}-delivery-rider`}
-              aria-invalid={p.invalidField === 'rider'}
-              className={`${fieldClass} ${p.invalidField === 'rider' ? 'border-red-600 ring-2 ring-red-500/20' : ''}`}
-              value={p.riderId}
-              onChange={(e) => p.onRider(e.target.value)}
-            >
-              <option value="">Select rider</option>
-              {p.riders.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.full_name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor={`${prefix}-delivery-vehicle`} className={labelClass}>
-              Vehicle
-            </label>
-            <input
-              id={`${prefix}-delivery-vehicle`}
-              autoCapitalize="characters"
-              className={`${fieldClass} uppercase`}
-              value={p.vehiclePlate}
-              onChange={(e) => p.onVehicle(e.target.value)}
-              placeholder="Plate"
-            />
-          </div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {p.deliverLater ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
+              <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              To be delivered later
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-900">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Delivered
+            </span>
+          )}
+          <span className="text-xs text-slate-600">
+            {p.deliverLater
+              ? (() => {
+                  const iso = buildScheduledTimestampEAT(p.scheduledDate, p.scheduledTime);
+                  return iso ? `${formatScheduledDeliveryEAT(iso)} EAT` : 'Choose date, time & person';
+                })()
+              : p.isDelivery
+                ? 'Delivery will be marked as delivered'
+                : 'Sale will be marked as delivered'}
+          </span>
         </div>
-      )}
+        {p.deliverLater ? (
+          <button
+            type="button"
+            onClick={() => p.onDeliverLater(false)}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100 md:h-8 md:min-h-0"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Mark delivered now
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => p.onDeliverLater(true)}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 md:h-8 md:min-h-0"
+          >
+            <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            To be delivered later
+          </button>
+        )}
+      </div>
+
+      {p.isDelivery && (() => {
+        const riderOptions = p.riders.filter((r) => r.role === 'rider');
+        const otherStaffOptions = p.riders.filter((r) => r.role !== 'rider');
+        const selectedAssignee = p.riderId ? p.riders.find((r) => r.id === p.riderId) : undefined;
+        return (
+          <>
+            <div className="mt-2 grid grid-cols-1 gap-2 border-t border-slate-200 pt-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_130px]">
+              <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+                <label htmlFor={`${prefix}-delivery-location`} className={labelClass}>
+                  Delivery location
+                </label>
+                {!p.customer ? (
+                  <p className="flex min-h-[44px] items-center gap-1.5 text-xs font-medium text-amber-800 md:h-9 md:min-h-0">
+                    <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Select a customer above
+                  </p>
+                ) : p.customer.locations.length > 1 ? (
+                  <select
+                    id={`${prefix}-delivery-location`}
+                    className={fieldClass}
+                    value={p.locationId}
+                    onChange={(e) => p.onLocation(e.target.value)}
+                    aria-invalid={p.invalidField === 'location'}
+                  >
+                    {p.customer.locations.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.estate}
+                        {l.specific_address ? ` — ${l.specific_address}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : location ? (
+                  <p id={`${prefix}-delivery-location`} className="flex min-h-[44px] items-center gap-1.5 text-sm text-slate-900 md:min-h-[36px] md:text-xs">
+                    <MapPin className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
+                    {location.estate}
+                    {location.specific_address ? ` — ${location.specific_address}` : ''}
+                  </p>
+                ) : (
+                  <p className="flex min-h-[44px] items-center gap-1.5 text-xs font-medium text-red-700 md:min-h-[36px]">
+                    <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    No saved location
+                  </p>
+                )}
+              </div>
+              <div className="min-w-0">
+                <label htmlFor={`${prefix}-delivery-rider`} className={labelClass}>
+                  {p.deliverLater ? 'Person to deliver *' : 'Delivered by (Rider) *'}
+                </label>
+                <select
+                  id={`${prefix}-delivery-rider`}
+                  aria-invalid={p.invalidField === 'rider'}
+                  className={`${fieldClass} ${p.invalidField === 'rider' ? 'border-red-600 ring-2 ring-red-500/20' : ''}`}
+                  value={p.riderId}
+                  onChange={(e) => p.onRider(e.target.value)}
+                >
+                  <option value="">{p.deliverLater ? 'Select person to deliver' : 'Select rider'}</option>
+                  {riderOptions.length > 0 && (
+                    <optgroup label="Riders">
+                      {riderOptions.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.full_name}
+                          {r.vehicle_plate ? ` (${r.vehicle_plate})` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {otherStaffOptions.length > 0 && (
+                    <optgroup label="Other Staff">
+                      {otherStaffOptions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.full_name} ({s.role.replace('_', ' ')})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${prefix}-delivery-vehicle`} className={labelClass}>
+                  Vehicle
+                </label>
+                <input
+                  id={`${prefix}-delivery-vehicle`}
+                  autoCapitalize="characters"
+                  className={`${fieldClass} uppercase`}
+                  value={p.vehiclePlate}
+                  onChange={(e) => p.onVehicle(e.target.value)}
+                  placeholder="Plate"
+                />
+              </div>
+            </div>
+
+            {p.deliverLater && (
+              <div className="mt-2 rounded-md border border-amber-200 bg-amber-50/60 p-2.5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[180px_150px_minmax(0,1fr)] lg:items-end">
+                  <div>
+                    <label htmlFor={`${prefix}-scheduled-date`} className={labelClass}>
+                      Delivery date *
+                    </label>
+                    <input
+                      id={`${prefix}-scheduled-date`}
+                      type="date"
+                      min={p.minScheduledDate}
+                      aria-invalid={p.invalidField === 'scheduledDate'}
+                      className={`${fieldClass} ${p.invalidField === 'scheduledDate' ? 'border-red-600 ring-2 ring-red-500/20' : ''}`}
+                      value={p.scheduledDate}
+                      onChange={(e) => p.onScheduledDate(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor={`${prefix}-scheduled-time`} className={labelClass}>
+                      Delivery time *
+                    </label>
+                    <input
+                      id={`${prefix}-scheduled-time`}
+                      type="time"
+                      aria-invalid={p.invalidField === 'scheduledTime'}
+                      className={`${fieldClass} ${p.invalidField === 'scheduledTime' ? 'border-red-600 ring-2 ring-red-500/20' : ''}`}
+                      value={p.scheduledTime}
+                      onChange={(e) => p.onScheduledTime(e.target.value)}
+                    />
+                  </div>
+                  <div className="text-xs text-amber-950 sm:col-span-2 lg:col-span-1 lg:pb-1.5">
+                    {selectedAssignee ? (
+                      selectedAssignee.phone ? (
+                        <span>
+                          Ready to notify <strong>{selectedAssignee.full_name}</strong> ({displayKenyanPhone(selectedAssignee.phone)}) via WhatsApp or SMS after recording.
+                        </span>
+                      ) : (
+                        <span>
+                          No phone saved for <strong>{selectedAssignee.full_name}</strong>. WhatsApp will open so you can pick their contact after recording.
+                        </span>
+                      )
+                    ) : (
+                      <span>Select a person above to prepare their delivery notification.</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
     </section>
   );
 }

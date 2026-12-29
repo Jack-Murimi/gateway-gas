@@ -149,6 +149,7 @@ export type Database = {
           delivery_address: string | null
           delivery_estate: string | null
           delivery_fee_kes: number
+          delivery_notified_at: string | null
           delivery_status: Database["public"]["Enums"]["delivery_status"]
           id: string
           is_pos_walkin: boolean
@@ -159,6 +160,7 @@ export type Database = {
           rider_comment: string | null
           rider_id: string | null
           sales_rep_id: string | null
+          scheduled_delivery_at: string | null
           subtotal_kes: number
           total_kes: number
           updated_at: string | null
@@ -173,6 +175,7 @@ export type Database = {
           delivery_address?: string | null
           delivery_estate?: string | null
           delivery_fee_kes?: number
+          delivery_notified_at?: string | null
           delivery_status?: Database["public"]["Enums"]["delivery_status"]
           id?: string
           is_pos_walkin?: boolean
@@ -183,6 +186,7 @@ export type Database = {
           rider_comment?: string | null
           rider_id?: string | null
           sales_rep_id?: string | null
+          scheduled_delivery_at?: string | null
           subtotal_kes?: number
           total_kes?: number
           updated_at?: string | null
@@ -197,6 +201,7 @@ export type Database = {
           delivery_address?: string | null
           delivery_estate?: string | null
           delivery_fee_kes?: number
+          delivery_notified_at?: string | null
           delivery_status?: Database["public"]["Enums"]["delivery_status"]
           id?: string
           is_pos_walkin?: boolean
@@ -207,6 +212,7 @@ export type Database = {
           rider_comment?: string | null
           rider_id?: string | null
           sales_rep_id?: string | null
+          scheduled_delivery_at?: string | null
           subtotal_kes?: number
           total_kes?: number
           updated_at?: string | null

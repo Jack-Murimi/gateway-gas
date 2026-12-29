@@ -21,6 +21,7 @@ export default function SalesPage() {
     createOrder,
     cancelOrder,
     createCustomer,
+    markDeliveryNotified,
     refreshLiveData,
   } = useStore();
   const { showError, showSuccess } = useToast();
@@ -55,7 +56,10 @@ export default function SalesPage() {
     setIsSubmitting(true);
     try {
       const order = await createOrder(sale);
+      const assigneeId = sale.rider_ids[0] || order.rider_id || null;
+      const assignee = assigneeId ? staffList.find((s) => s.id === assigneeId) : undefined;
       setCompletedSale({
+        orderId: order.id,
         orderNumber: order.order_number,
         receiptNumber: sale.receipt_number,
         totalKes: Number(order.total_kes || 0),
@@ -68,9 +72,22 @@ export default function SalesPage() {
         customerPhone: sale.customer_phone,
         branchName: meta.branchName,
         createdAt: order.created_at || sale.created_at,
+        isDelivery: !sale.is_pos_walkin,
+        deliveryStatus: order.delivery_status,
+        deliverLater: Boolean(sale.deliver_later),
+        scheduledDeliveryAt: sale.deliver_later ? sale.scheduled_delivery_at || order.scheduled_delivery_at || null : null,
+        deliveryEstate: sale.delivery_estate || order.delivery_estate || null,
+        deliveryAddress: sale.delivery_address || order.delivery_address || null,
+        assigneeName: assignee?.full_name || null,
+        assigneePhone: assignee?.phone || null,
+        saleComment: sale.sale_comment || order.sale_comment || null,
         items: meta.summaryItems,
       });
-      showSuccess(`Sale completed! Ticket #${order.order_number}`);
+      showSuccess(
+        sale.deliver_later
+          ? `Scheduled delivery recorded! Ticket #${order.order_number}`
+          : `Sale completed! Ticket #${order.order_number}`,
+      );
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Failed to complete sale.');
     } finally {
@@ -137,6 +154,7 @@ export default function SalesPage() {
           isSubmitting={isSubmitting}
           completedSale={completedSale}
           onStartNextSale={() => setCompletedSale(null)}
+          onNotifyAssignee={markDeliveryNotified}
           onCartCountChange={setCartUnits}
         />
       </div>
