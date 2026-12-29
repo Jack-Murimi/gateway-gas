@@ -41,7 +41,7 @@ type SupplierCreditNote = { id: string; supplier_id: string; invoice_id: string;
 type PaymentReversal = { id: string; supplier_id: string; payment_id: string; reversal_date: string; reason: string };
 type PaymentAllocationDraft = { key: string; invoice_id: string; amount_kes: string };
 
-const today = () => new Date().toLocaleDateString('en-CA');
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' });
 const newKey = () => Math.random().toString(36).slice(2, 10);
 const emptyLine = (): InvoiceLineDraft => ({ key: newKey(), product_id: '', description: '', quantity: '1', unit_cost_kes: '', track_stock: false, stock_mode: 'none' });
 const emptyAllocation = (): PaymentAllocationDraft => ({ key: newKey(), invoice_id: '', amount_kes: '' });
@@ -76,12 +76,14 @@ export default function PurchasesPage() {
   const [reversalForm, setReversalForm] = useState({ reversal_date: today(), reason: '' });
   const [creditForm, setCreditForm] = useState({ invoice_id: '', credit_note_number: '', credit_note_date: today(), amount_kes: '', reason: '' });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [supplierSearch, setSupplierSearch] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
-  const [invoiceDay, setInvoiceDay] = useState(today());
+  const [overviewDay, setOverviewDay] = useState('');
+  const [invoiceDay, setInvoiceDay] = useState('');
   const [invoiceSupplierFilter, setInvoiceSupplierFilter] = useState('all');
-  const [paymentDay, setPaymentDay] = useState(today());
+  const [paymentDay, setPaymentDay] = useState('');
   const [editingSupplier, setEditingSupplier] = useState<string | null>(null);
   const [supplierForm, setSupplierForm] = useState({
     supplier_code: '', name: '', contact_person: '', phone: '', email: '',
@@ -102,6 +104,8 @@ export default function PurchasesPage() {
   const loadData = useCallback(async () => {
     if (!currentUser || !canUse(currentUser.role)) return;
     setLoading(true);
+    setLoadError(null);
+    const errors: string[] = [];
     const supabase = createClient();
     const [s, i, p, c, pc] = await Promise.all([
       supabase.from('suppliers').select('*').order('name'),
@@ -114,15 +118,37 @@ export default function PurchasesPage() {
       supabase.from('supplier_credit_notes').select('*, supplier:suppliers(name), invoice:supplier_invoices(invoice_number)').order('credit_note_date', { ascending: false }).limit(500),
       supabase.from('product_costs').select('product_id,refill_cost_kes,unit_cost_kes,complete_cost_kes'),
     ]);
-    if (s.error) showError(`Could not load suppliers: ${s.error.message}`);
-    else setSuppliers((s.data || []).map((row: any) => ({ ...row, opening_balance_kes: Number(row.opening_balance_kes || 0) })));
-    if (i.error) showError(`Could not load supplier invoices: ${i.error.message}`);
-    else setInvoices((i.data || []).map((row: any) => ({ ...row, subtotal_kes: Number(row.subtotal_kes), tax_kes: Number(row.tax_kes), total_kes: Number(row.total_kes), items: (row.items || []).map((line: any) => ({ ...line, quantity: Number(line.quantity), unit_cost_kes: Number(line.unit_cost_kes), line_total_kes: Number(line.line_total_kes) })) })));
-    if (p.error) showError(`Could not load supplier payments: ${p.error.message}`);
-    else setPayments((p.data || []).map((row: any) => ({ ...row, reversal: Array.isArray(row.reversal) ? (row.reversal[0] || null) : row.reversal, amount_kes: Number(row.amount_kes), allocations: (row.allocations || []).map((a: any) => ({ ...a, amount_kes: Number(a.amount_kes) })) })));
-    if (c.error) showError(`Could not load supplier credit notes: ${c.error.message}`);
-    else setCreditNotes((c.data || []).map((row: any) => ({ ...row, amount_kes: Number(row.amount_kes) })));
+    if (s.error) {
+      const msg = `Could not load suppliers: ${s.error.message}`;
+      errors.push(msg);
+      showError(msg);
+    } else setSuppliers((s.data || []).map((row: any) => ({ ...row, opening_balance_kes: Number(row.opening_balance_kes || 0) })));
+    if (i.error) {
+      const msg = `Could not load supplier invoices: ${i.error.message}`;
+      errors.push(msg);
+      showError(msg);
+    } else setInvoices((i.data || []).map((row: any) => {
+      const items = (row.items || []).map((line: any) => ({ ...line, quantity: Number(line.quantity), unit_cost_kes: Number(line.unit_cost_kes), line_total_kes: Number(line.line_total_kes) }));
+      const itemsSubtotal = items.reduce((sum: number, line: InvoiceItem) => sum + Number(line.line_total_kes || 0), 0);
+      const rawSubtotal = Number(row.subtotal_kes || 0);
+      const tax = Number(row.tax_kes || 0);
+      const subtotal = rawSubtotal === 0 && itemsSubtotal > 0 ? Number(itemsSubtotal.toFixed(2)) : rawSubtotal;
+      const rawTotal = Number(row.total_kes || 0);
+      const total = rawTotal === 0 && subtotal + tax > 0 ? Number((subtotal + tax).toFixed(2)) : rawTotal;
+      return { ...row, invoice_date: String(row.invoice_date || '').slice(0, 10), subtotal_kes: subtotal, tax_kes: tax, total_kes: total, items };
+    }));
+    if (p.error) {
+      const msg = `Could not load supplier payments: ${p.error.message}`;
+      errors.push(msg);
+      showError(msg);
+    } else setPayments((p.data || []).map((row: any) => ({ ...row, payment_date: String(row.payment_date || '').slice(0, 10), reversal: Array.isArray(row.reversal) ? (row.reversal[0] || null) : row.reversal, amount_kes: Number(row.amount_kes), allocations: (row.allocations || []).map((a: any) => ({ ...a, amount_kes: Number(a.amount_kes) })) })));
+    if (c.error) {
+      const msg = `Could not load supplier credit notes: ${c.error.message}`;
+      errors.push(msg);
+      showError(msg);
+    } else setCreditNotes((c.data || []).map((row: any) => ({ ...row, credit_note_date: String(row.credit_note_date || '').slice(0, 10), amount_kes: Number(row.amount_kes) })));
     if (pc.data) setProductCosts(new Map((pc.data as any[]).map(r => [r.product_id, Number(r.refill_cost_kes ?? r.unit_cost_kes ?? r.complete_cost_kes ?? 0)])));
+    setLoadError(errors.length ? errors.join(' ') : null);
     setLoading(false);
   }, [currentUser, showError]);
 
@@ -168,13 +194,17 @@ export default function PurchasesPage() {
   const selectedSupplier = suppliers.find(s => s.id === paymentForm.supplier_id);
   const supplierOpenInvoices = outstandingInvoices.filter(i => i.supplier_id === paymentForm.supplier_id);
   const openingRemaining = selectedSupplier ? Math.max(0, selectedSupplier.opening_balance_kes - (openingPaid.get(selectedSupplier.id) || 0)) : 0;
-  const dailyInvoices = invoices.filter(i => i.invoice_date === invoiceDay && (invoiceSupplierFilter === 'all' || i.supplier_id === invoiceSupplierFilter));
-  const dailyTotal = dailyInvoices.reduce((sum, i) => sum + i.total_kes, 0);
+  const overviewInvoices = overviewDay ? invoices.filter(i => i.invoice_date === overviewDay) : invoices;
+  const overviewTotal = overviewInvoices.reduce((sum, i) => sum + i.total_kes, 0);
   const filteredSuppliers = suppliers.filter(s => `${s.name} ${s.supplier_code} ${s.phone || ''} ${s.contact_person || ''}`.toLowerCase().includes(supplierSearch.toLowerCase()));
   const filteredInvoices = invoices.filter(i => {
     const q = invoiceSearch.toLowerCase();
     return !q || `${i.invoice_number} ${i.supplier?.name || ''} ${i.branch?.name || ''}`.toLowerCase().includes(q);
   });
+  const visibleInvoices = filteredInvoices.filter(i => (!invoiceDay || i.invoice_date === invoiceDay) && (invoiceSupplierFilter === 'all' || i.supplier_id === invoiceSupplierFilter));
+  const visibleInvoicesTotal = visibleInvoices.reduce((sum, i) => sum + i.total_kes, 0);
+  const visiblePayments = paymentDay ? payments.filter(p => p.payment_date === paymentDay) : payments;
+  const hasInvoiceFilters = Boolean(invoiceDay || invoiceSupplierFilter !== 'all' || invoiceSearch.trim());
 
   const setSupplierField = (key: string, value: string) => setSupplierForm(prev => ({ ...prev, [key]: value }));
   const startNewSupplier = () => {
@@ -274,6 +304,9 @@ export default function PurchasesPage() {
     setInvoiceForm({ supplier_id: '', branch_id: '', invoice_number: '', invoice_date: today(), due_date: '', tax_kes: '0', notes: '' });
     setLines([]);
     await Promise.all([loadData(), refreshLiveData()]);
+    setInvoiceDay('');
+    setInvoiceSupplierFilter('all');
+    setInvoiceSearch('');
     setTab('invoices');
   };
 
@@ -396,16 +429,23 @@ export default function PurchasesPage() {
         </div>
       ) : null}
 
+      {!loading && loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => void loadData()} className="rounded border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-800 hover:bg-rose-100">Retry</button>
+        </div>
+      )}
+
       {!loading && tab === 'overview' && (
         <section className="grid gap-2 xl:grid-cols-[1.2fr_1fr]">
           <section className="overflow-hidden rounded-md border border-slate-300 bg-white">
             <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2"><h2 className="text-xs font-bold uppercase tracking-wide text-slate-600">Supplier balances</h2><button type="button" className="text-xs font-semibold text-orange-700" onClick={() => setTab('suppliers')}>All suppliers</button></div>
-            <div className="divide-y divide-slate-100">{suppliers.filter(s => s.is_active && (supplierBalances.get(s.id) || 0) > 0).sort((a,b) => (supplierBalances.get(b.id)||0)-(supplierBalances.get(a.id)||0)).slice(0,8).map(s => <button key={s.id} type="button" onClick={() => { setPaymentForm(p => ({ ...p, supplier_id: s.id })); setTab('payments'); }} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-slate-50"><span className="min-w-0"><span className="block truncate text-[13px] font-semibold text-slate-900">{s.name}</span><span className="text-[11px] text-slate-500">{s.supplier_code}</span></span><span className="shrink-0 text-[13px] font-semibold tabular-nums text-slate-900">{money(supplierBalances.get(s.id))}</span></button>)}{!suppliers.some(s => s.is_active && (supplierBalances.get(s.id)||0)>0) && <p className="px-3 py-8 text-center text-xs text-slate-500">No outstanding balances.</p>}</div>
+            <div className="divide-y divide-slate-100">{suppliers.filter(s => (supplierBalances.get(s.id) || 0) > 0).sort((a,b) => (supplierBalances.get(b.id)||0)-(supplierBalances.get(a.id)||0)).slice(0,8).map(s => <button key={s.id} type="button" onClick={() => { setPaymentForm(p => ({ ...p, supplier_id: s.id })); setTab('payments'); }} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-slate-50"><span className="min-w-0"><span className="block truncate text-[13px] font-semibold text-slate-900">{s.name}</span><span className="text-[11px] text-slate-500">{s.supplier_code}{!s.is_active ? ' · Inactive' : ''}</span></span><span className="shrink-0 text-[13px] font-semibold tabular-nums text-slate-900">{money(supplierBalances.get(s.id))}</span></button>)}{!suppliers.some(s => (supplierBalances.get(s.id)||0)>0) && <p className="px-3 py-8 text-center text-xs text-slate-500">No outstanding balances.</p>}</div>
           </section>
           <section className="overflow-hidden rounded-md border border-slate-300 bg-white">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-1.5"><h2 className="text-xs font-bold uppercase tracking-wide text-slate-600">Invoices by date</h2><div className="flex items-center gap-2"><input type="date" aria-label="Filter invoices by date" className={`${inputClass} w-36`} value={invoiceDay} onChange={e => setInvoiceDay(e.target.value)} /><strong className="shrink-0 whitespace-nowrap text-xs tabular-nums">{money(dailyTotal)}</strong></div></div>
-            <div className="divide-y divide-slate-100">{dailyInvoices.slice(0,8).map(i => <div key={i.id} className="flex items-center justify-between gap-3 px-3 py-2"><div className="min-w-0"><p className="truncate text-[13px] font-semibold text-slate-900">{i.supplier?.name || 'Supplier'} · {i.invoice_number}</p><p className="text-[11px] text-slate-500">{i.branch?.name || 'Branch'} · {dateLabel(i.invoice_date)}</p></div><span className="shrink-0 text-[13px] font-semibold tabular-nums">{money(i.total_kes)}</span></div>)}{dailyInvoices.length===0 && <p className="px-3 py-8 text-center text-xs text-slate-500">No invoices on this date.</p>}</div>
-            {dailyInvoices.length>8 && <button type="button" onClick={() => setTab('invoices')} className="w-full border-t border-slate-100 px-3 py-2 text-xs font-semibold text-orange-700">View all {dailyInvoices.length}</button>}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-1.5"><h2 className="text-xs font-bold uppercase tracking-wide text-slate-600">Invoices by date</h2><div className="flex items-center gap-1.5"><input type="date" aria-label="Filter invoices by date" className={`${inputClass} w-36`} value={overviewDay} onChange={e => setOverviewDay(e.target.value)} />{overviewDay && <button type="button" onClick={() => setOverviewDay('')} className="h-8 shrink-0 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">All</button>}<strong className="shrink-0 whitespace-nowrap text-xs tabular-nums">{money(overviewTotal)}</strong></div></div>
+            <div className="divide-y divide-slate-100">{overviewInvoices.slice(0,8).map(i => <div key={i.id} className="flex items-center justify-between gap-3 px-3 py-2"><div className="min-w-0"><p className="truncate text-[13px] font-semibold text-slate-900">{i.supplier?.name || 'Supplier'} · {i.invoice_number}</p><p className="text-[11px] text-slate-500">{i.branch?.name || 'Branch'} · {dateLabel(i.invoice_date)}</p></div><span className="shrink-0 text-[13px] font-semibold tabular-nums">{money(i.total_kes)}</span></div>)}{overviewInvoices.length===0 && <div className="px-3 py-8 text-center text-xs text-slate-500"><p>{overviewDay ? 'No invoices on this date.' : 'No invoices posted yet.'}</p>{overviewDay && <button type="button" onClick={() => setOverviewDay('')} className="mt-2 font-semibold text-orange-700 hover:underline">Show all dates</button>}</div>}</div>
+            {overviewInvoices.length>8 && <button type="button" onClick={() => { setInvoiceDay(overviewDay); setTab('invoices'); }} className="w-full border-t border-slate-100 px-3 py-2 text-xs font-semibold text-orange-700">View all {overviewInvoices.length}</button>}
           </section>
         </section>
       )}
@@ -455,10 +495,10 @@ export default function PurchasesPage() {
       </form>}
 
       {!loading && tab === 'invoices' && <section className="overflow-hidden rounded-md border border-slate-300 bg-white">
-        <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-[1fr_180px_220px]"><div><h2 className="text-sm font-semibold text-slate-900">Supplier invoices</h2></div><Field label="Invoice date"><input type="date" className={inputClass} value={invoiceDay} onChange={e=>setInvoiceDay(e.target.value)} /></Field><Field label="Supplier"><select className={inputClass} value={invoiceSupplierFilter} onChange={e=>setInvoiceSupplierFilter(e.target.value)}><option value="all">All suppliers</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field></div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3"><div className="relative w-full max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input className={`${inputBaseClass} pl-10 pr-2`} placeholder="Search invoice or supplier…" value={invoiceSearch} onChange={e=>setInvoiceSearch(e.target.value)} /></div><div className="text-sm text-slate-600">{dailyInvoices.length} invoices · <strong className="text-slate-900">{money(dailyTotal)}</strong> on selected day</div></div>
-        <div className="overflow-x-auto"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3 font-semibold">Invoice</th><th className="px-4 py-3 font-semibold">Supplier</th><th className="px-4 py-3 font-semibold">Branch</th><th className="px-4 py-3 font-semibold">Date</th><th className="px-4 py-3 text-right font-semibold">Total</th><th className="px-4 py-3 text-right font-semibold">Paid</th><th className="px-4 py-3 text-right font-semibold">Credited</th><th className="px-4 py-3 text-right font-semibold">Balance</th></tr></thead><tbody className="divide-y divide-slate-100">{filteredInvoices.filter(i=>i.invoice_date===invoiceDay&&(invoiceSupplierFilter==='all'||i.supplier_id===invoiceSupplierFilter)).map(i=>{const paid=invoicePaid.get(i.id)||0;const credited=invoiceCredited.get(i.id)||0;return <tr key={i.id} className="hover:bg-slate-50/70"><td className="px-4 py-3"><p className="font-semibold text-slate-900">{i.invoice_number}</p><p className="text-xs text-slate-500">{i.items?.length||0} line items</p></td><td className="px-4 py-3 text-slate-700">{i.supplier?.name||'—'}</td><td className="px-4 py-3 text-slate-700">{i.branch?.name||'—'}</td><td className="px-4 py-3 text-slate-600">{dateLabel(i.invoice_date)}</td><td className="px-4 py-3 text-right tabular-nums">{money(i.total_kes)}</td><td className="px-4 py-3 text-right tabular-nums text-emerald-700">{money(paid)}</td><td className="px-4 py-3 text-right tabular-nums text-orange-700">{money(credited)}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{money(Math.max(0,i.total_kes-paid-credited))}</td></tr>;})}</tbody></table></div>
-        {filteredInvoices.filter(i=>i.invoice_date===invoiceDay&&(invoiceSupplierFilter==='all'||i.supplier_id===invoiceSupplierFilter)).length===0&&<p className="px-4 py-12 text-center text-sm text-slate-500">No supplier invoices found for the selected filters.</p>}
+        <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-[1fr_210px_220px]"><div><h2 className="text-sm font-semibold text-slate-900">Supplier invoices</h2></div><Field label="Invoice date"><div className="flex items-center gap-1"><input type="date" className={inputClass} value={invoiceDay} onChange={e=>setInvoiceDay(e.target.value)} />{invoiceDay && <button type="button" onClick={()=>setInvoiceDay('')} className="h-8 shrink-0 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">All</button>}</div></Field><Field label="Supplier"><select className={inputClass} value={invoiceSupplierFilter} onChange={e=>setInvoiceSupplierFilter(e.target.value)}><option value="all">All suppliers</option>{suppliers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></Field></div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3"><div className="relative w-full max-w-xs"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input className={`${inputBaseClass} pl-10 pr-2`} placeholder="Search invoice or supplier…" value={invoiceSearch} onChange={e=>setInvoiceSearch(e.target.value)} /></div><div className="text-sm text-slate-600">{visibleInvoices.length} {visibleInvoices.length===1?'invoice':'invoices'} · <strong className="text-slate-900">{money(visibleInvoicesTotal)}</strong>{invoiceDay ? ` on ${dateLabel(invoiceDay)}` : ' total'}</div></div>
+        <div className="overflow-x-auto"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3 font-semibold">Invoice</th><th className="px-4 py-3 font-semibold">Supplier</th><th className="px-4 py-3 font-semibold">Branch</th><th className="px-4 py-3 font-semibold">Date</th><th className="px-4 py-3 text-right font-semibold">Total</th><th className="px-4 py-3 text-right font-semibold">Paid</th><th className="px-4 py-3 text-right font-semibold">Credited</th><th className="px-4 py-3 text-right font-semibold">Balance</th></tr></thead><tbody className="divide-y divide-slate-100">{visibleInvoices.map(i=>{const paid=invoicePaid.get(i.id)||0;const credited=invoiceCredited.get(i.id)||0;return <tr key={i.id} className="hover:bg-slate-50/70"><td className="px-4 py-3"><p className="font-semibold text-slate-900">{i.invoice_number}</p><p className="text-xs text-slate-500">{i.items?.length||0} line items</p></td><td className="px-4 py-3 text-slate-700">{i.supplier?.name||'—'}</td><td className="px-4 py-3 text-slate-700">{i.branch?.name||'—'}</td><td className="px-4 py-3 text-slate-600">{dateLabel(i.invoice_date)}</td><td className="px-4 py-3 text-right tabular-nums">{money(i.total_kes)}</td><td className="px-4 py-3 text-right tabular-nums text-emerald-700">{money(paid)}</td><td className="px-4 py-3 text-right tabular-nums text-orange-700">{money(credited)}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{money(Math.max(0,i.total_kes-paid-credited))}</td></tr>;})}</tbody></table></div>
+        {visibleInvoices.length===0&&<div className="px-4 py-12 text-center text-sm text-slate-500"><p>{invoices.length===0 ? 'No supplier invoices posted yet.' : 'No supplier invoices found for the selected filters.'}</p>{hasInvoiceFilters && <button type="button" onClick={()=>{setInvoiceDay('');setInvoiceSupplierFilter('all');setInvoiceSearch('');}} className="mt-2 text-xs font-semibold text-orange-700 hover:underline">Clear filters</button>}</div>}
       </section>}
 
       {!loading && tab === 'payments' && <section className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
@@ -471,7 +511,7 @@ export default function PurchasesPage() {
           </div>
           <button type="submit" className={buttonClass} disabled={saving||!paymentForm.supplier_id||paymentTotal<=0}>{saving?'Recording payment…':'Record payment'}</button>
         </form>
-        <section className="overflow-hidden rounded-md border border-slate-300 bg-white"><div className="flex items-center justify-between border-b border-slate-100 p-4"><div><h2 className="text-sm font-semibold text-slate-900">Payment history</h2></div><Wallet className="h-4 w-4 text-slate-400" /></div><div className="p-3"><Field label="Payment date"><input type="date" className={inputClass} value={paymentDay} onChange={e=>setPaymentDay(e.target.value)} /></Field></div><div className="divide-y divide-slate-100">{payments.filter(p=>p.payment_date===paymentDay).map(p=><div key={p.id} className="px-4 py-3"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-900">{p.supplier?.name||'Supplier'}</p><p className="text-xs text-slate-500">{p.payment_method.replace('_',' ')} · {p.reference||'No reference'}</p></div><strong className="text-sm tabular-nums text-emerald-700">{money(p.amount_kes)}</strong></div><div className="mt-2 flex flex-wrap gap-1.5">{(p.allocations||[]).map(a=><span key={a.id} className="rounded-md bg-slate-100 px-2 py-1 text-[11px] text-slate-600">{a.invoice?.invoice_number||'Opening balance'}: {money(a.amount_kes)}</span>)}</div>{p.reversal ? <div className="mt-2 rounded-md bg-rose-50 px-2 py-1 text-[11px] text-rose-700">Reversed on {dateLabel(p.reversal.reversal_date)} · {p.reversal.reason}</div> : (currentUser.role==='admin'||currentUser.role==='director') ? <button type="button" onClick={()=>{setReversalTarget(p);setReversalForm({reversal_date:today(),reason:''});}} className="mt-2 text-xs font-semibold text-rose-700 hover:text-rose-800">Reverse payment</button> : null}</div>)}{payments.filter(p=>p.payment_date===paymentDay).length===0&&<p className="px-4 py-10 text-center text-sm text-slate-500">No supplier payments recorded for this date.</p>}</div></section>
+        <section className="overflow-hidden rounded-md border border-slate-300 bg-white"><div className="flex items-center justify-between border-b border-slate-100 p-4"><div><h2 className="text-sm font-semibold text-slate-900">Payment history</h2></div><Wallet className="h-4 w-4 text-slate-400" /></div><div className="p-3"><Field label="Payment date"><div className="flex items-center gap-1"><input type="date" className={inputClass} value={paymentDay} onChange={e=>setPaymentDay(e.target.value)} />{paymentDay && <button type="button" onClick={()=>setPaymentDay('')} className="h-8 shrink-0 rounded border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">All</button>}</div></Field></div><div className="divide-y divide-slate-100">{visiblePayments.map(p=><div key={p.id} className="px-4 py-3"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-900">{p.supplier?.name||'Supplier'}</p><p className="text-xs text-slate-500">{p.payment_method.replace('_',' ')} · {p.reference||'No reference'}</p></div><strong className="text-sm tabular-nums text-emerald-700">{money(p.amount_kes)}</strong></div><div className="mt-2 flex flex-wrap gap-1.5">{(p.allocations||[]).map(a=><span key={a.id} className="rounded-md bg-slate-100 px-2 py-1 text-[11px] text-slate-600">{a.invoice?.invoice_number||'Opening balance'}: {money(a.amount_kes)}</span>)}</div>{p.reversal ? <div className="mt-2 rounded-md bg-rose-50 px-2 py-1 text-[11px] text-rose-700">Reversed on {dateLabel(p.reversal.reversal_date)} · {p.reversal.reason}</div> : (currentUser.role==='admin'||currentUser.role==='director') ? <button type="button" onClick={()=>{setReversalTarget(p);setReversalForm({reversal_date:today(),reason:''});}} className="mt-2 text-xs font-semibold text-rose-700 hover:text-rose-800">Reverse payment</button> : null}</div>)}{visiblePayments.length===0&&<div className="px-4 py-10 text-center text-sm text-slate-500"><p>{paymentDay ? 'No supplier payments recorded for this date.' : 'No supplier payments recorded yet.'}</p>{paymentDay && <button type="button" onClick={()=>setPaymentDay('')} className="mt-2 text-xs font-semibold text-orange-700 hover:underline">Show all dates</button>}</div>}</div></section>
       </section>}
 
       {!loading && tab === 'adjustments' && <section className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
