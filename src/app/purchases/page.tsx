@@ -12,6 +12,7 @@ import { formatCutoffLabel, isDateBeforeStockCutoff } from '@/lib/stock-cutoff';
 import type { Product } from '@/types';
 import { createClient } from '@/lib/supabase/client';
 import { Skeleton } from '@/components/ui/skeleton';
+import { applyInvoiceLinePatch, computeLinePostedTotal, formatCostDecimal } from '@/lib/purchase-line';
 import { PurchaseInvoiceItems, type InvoiceLineDraft } from './purchase-invoice-items';
 
 type Tab = 'overview' | 'suppliers' | 'invoices' | 'new-invoice' | 'payments' | 'adjustments';
@@ -43,7 +44,7 @@ type PaymentAllocationDraft = { key: string; invoice_id: string; amount_kes: str
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Nairobi' });
 const newKey = () => Math.random().toString(36).slice(2, 10);
-const emptyLine = (): InvoiceLineDraft => ({ key: newKey(), product_id: '', description: '', quantity: '1', unit_cost_kes: '', track_stock: false, stock_mode: 'none' });
+const emptyLine = (): InvoiceLineDraft => ({ key: newKey(), product_id: '', description: '', quantity: '1', unit_cost_kes: '', line_total_kes: '', cost_mode: 'unit', track_stock: false, stock_mode: 'none' });
 const emptyAllocation = (): PaymentAllocationDraft => ({ key: newKey(), invoice_id: '', amount_kes: '' });
 const canUse = (role?: string) => role === 'admin' || role === 'director' || role === 'operator';
 
@@ -252,13 +253,13 @@ export default function PurchasesPage() {
     await loadData();
   };
 
-  const updateLine = (key: string, patch: Partial<InvoiceLineDraft>) => setLines(prev => prev.map(line => line.key === key ? { ...line, ...patch } : line));
+  const updateLine = (key: string, patch: Partial<InvoiceLineDraft>) => setLines(prev => prev.map(line => line.key === key ? applyInvoiceLinePatch(line, patch) : line));
   const selectedInvoiceBranch = useMemo(
     () => branches.find(b => b.id === invoiceForm.branch_id),
     [branches, invoiceForm.branch_id],
   );
   const isInvoicePreCutoff = isDateBeforeStockCutoff(invoiceForm.invoice_date, selectedInvoiceBranch?.stock_cutoff_at);
-  const invoiceSubtotal = lines.reduce((sum, line) => sum + Math.max(0, Number(line.quantity || 0)) * Math.max(0, Number(line.unit_cost_kes || 0)), 0);
+  const invoiceSubtotal = lines.reduce((sum, line) => sum + computeLinePostedTotal(line), 0);
   const invoiceTotal = invoiceSubtotal + Math.max(0, Number(invoiceForm.tax_kes || 0));
   const postInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,7 +294,7 @@ export default function PurchasesPage() {
       },
       p_items: lines.map(line => ({
         product_id: line.product_id || null, description: line.description.trim(),
-        quantity: Number(line.quantity), unit_cost_kes: Number(line.unit_cost_kes),
+        quantity: Number(line.quantity), unit_cost_kes: Number(Number(line.unit_cost_kes).toFixed(2)),
         track_stock: isInvoicePreCutoff ? false : line.track_stock,
         stock_mode: isInvoicePreCutoff ? 'none' : (line.track_stock ? line.stock_mode : 'none'),
       })),
@@ -373,11 +374,12 @@ export default function PurchasesPage() {
   const addProductLine = (product: Product) => {
     setLines(prev => {
       const existing = prev.find(l => l.product_id === product.id);
-      if (existing) return prev.map(l => l.key === existing.key ? { ...l, quantity: String((Number(l.quantity) || 0) + 1) } : l);
+      if (existing) return prev.map(l => l.key === existing.key ? applyInvoiceLinePatch(l, { quantity: String((Number(l.quantity) || 0) + 1) }) : l);
       const cost = productCosts.get(product.id);
+      const formattedCost = cost ? formatCostDecimal(cost) : '';
       const description = `${product.brand} ${product.size_kg ? `${product.size_kg}kg` : product.name}`;
       const defaultMode = hasEmptyState(product) ? 'refill' : 'complete';
-      return [{ key: newKey(), product_id: product.id, description, quantity: '1', unit_cost_kes: cost ? String(cost) : '', track_stock: true, stock_mode: defaultMode }, ...prev];
+      return [{ key: newKey(), product_id: product.id, description, quantity: '1', unit_cost_kes: formattedCost, line_total_kes: formattedCost, cost_mode: 'unit', track_stock: true, stock_mode: defaultMode }, ...prev];
     });
   };
 

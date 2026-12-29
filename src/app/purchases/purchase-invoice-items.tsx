@@ -5,20 +5,16 @@ import { Minus, Package, Plus, X } from 'lucide-react';
 import type { BranchInventory, Product } from '@/types';
 import { formatKES, hasEmptyState } from '@/lib/formatters';
 import { PosProductSearch } from '@/components/pos/pos-product-search';
+import {
+  computeLinePostedTotal,
+  type CostEntryMode,
+  type InvoiceLineDraft,
+  type PurchaseStockMode,
+} from '@/lib/purchase-line';
 
-export type PurchaseStockMode = 'refill' | 'complete' | 'none';
+export type { CostEntryMode, InvoiceLineDraft, PurchaseStockMode };
 
-export type InvoiceLineDraft = {
-  key: string;
-  product_id: string;
-  description: string;
-  quantity: string;
-  unit_cost_kes: string;
-  track_stock: boolean;
-  stock_mode: PurchaseStockMode;
-};
-
-const COLS = 'md:grid-cols-[minmax(0,1fr)_92px_96px_92px_108px_28px]';
+const COLS = 'md:grid-cols-[minmax(0,1fr)_92px_96px_104px_108px_28px]';
 const cell = 'h-7 w-full rounded border border-slate-300 bg-white px-1.5 text-xs text-slate-900 outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500/30';
 const tag = 'mb-px block text-[9px] font-semibold uppercase tracking-wide text-slate-400 md:hidden';
 
@@ -72,7 +68,11 @@ export function PurchaseInvoiceItems({
                 const invRow = product && branchId ? inventory.find(r => r.branch_id === branchId && r.product_id === product.id) : undefined;
                 const emptyAvail = invRow?.empty_units ?? 0;
                 const qty = Number(line.quantity) || 0;
-                const cost = Number(line.unit_cost_kes) || 0;
+                const postedTotal = computeLinePostedTotal(line);
+                const showRoundingNote =
+                  line.cost_mode === 'total' &&
+                  line.line_total_kes !== '' &&
+                  Math.abs(postedTotal - Number(line.line_total_kes)) >= 0.01;
                 const refillExceedsEmpty = !isPreCutoff && line.track_stock && line.stock_mode === 'refill' && returnable && qty > emptyAvail;
                 const stepQty = (delta: number) => onChange(line.key, { quantity: String(Math.max(1, Math.round(qty + delta))) });
 
@@ -113,7 +113,7 @@ export function PurchaseInvoiceItems({
                     <div className="order-4 col-span-4 md:order-none md:col-span-1">
                       <span className={tag}>Unit cost</span>
                       <input
-                        required aria-label={`Unit cost for ${line.description || 'line'}`} type="number" min="0" step="0.01" inputMode="decimal"
+                        required={line.line_total_kes === ''} aria-label={`Unit cost for ${line.description || 'line'}`} type="number" min="0" step="0.01" inputMode="decimal"
                         value={line.unit_cost_kes} placeholder="0"
                         onFocus={e => e.currentTarget.select()}
                         onChange={e => onChange(line.key, { unit_cost_kes: e.target.value })}
@@ -121,12 +121,19 @@ export function PurchaseInvoiceItems({
                       />
                     </div>
 
-                    <div className="order-6 col-span-6 text-right md:order-none md:col-span-1">
+                    <div className="order-5 col-span-4 md:order-none md:col-span-1">
                       <span className={tag}>Total</span>
-                      <p className="flex h-7 items-center justify-end text-[13px] font-semibold tabular-nums text-slate-950">{formatKES(qty * cost)}</p>
+                      <input
+                        required={line.unit_cost_kes === ''} aria-label={`Total cost for ${line.description || 'line'}`} type="number" min="0" step="0.01" inputMode="decimal"
+                        value={line.line_total_kes} placeholder="0"
+                        title={showRoundingNote ? `Will post as ${formatKES(postedTotal)} (rounded unit cost)` : undefined}
+                        onFocus={e => e.currentTarget.select()}
+                        onChange={e => onChange(line.key, { line_total_kes: e.target.value })}
+                        className={`${cell} text-right font-semibold tabular-nums`}
+                      />
                     </div>
 
-                    <div className="order-5 col-span-4 md:order-none md:col-span-1">
+                    <div className="order-6 col-span-12 md:order-none md:col-span-1">
                       <span className={tag}>Stock mode</span>
                       {isPreCutoff ? (
                         <span className="flex h-7 items-center justify-center rounded border border-sky-200 bg-sky-50 px-1.5 text-[10px] font-semibold text-sky-800">
