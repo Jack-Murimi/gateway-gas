@@ -212,8 +212,8 @@ export function PosCustomerPanel(p: Props) {
               aria-label="Sale mode"
               className="grid min-h-[44px] grid-cols-2 items-center rounded-md bg-slate-100 p-1 md:h-9 md:min-h-0 md:p-0.5 lg:flex"
             >
-              {modeButton(false, 'Sale', ShoppingBag)}
               {modeButton(true, 'Delivery', Bike)}
+              {modeButton(false, 'Sale', ShoppingBag)}
             </div>
           </div>
         </div>

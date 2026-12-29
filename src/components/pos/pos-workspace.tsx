@@ -177,7 +177,7 @@ export function PosWorkspace({
   );
   const [receiptDate, setReceiptDate] = useState(today);
   const [receiptNumber, setReceiptNumber] = useState('');
-  const [isDelivery, setIsDelivery] = useState(false);
+  const [isDelivery, setIsDelivery] = useState(true);
   const [deliverLater, setDeliverLater] = useState(false);
   const [scheduledDate, setScheduledDate] = useState('');
   const [scheduledTime, setScheduledTime] = useState('');
@@ -269,7 +269,16 @@ export function PosWorkspace({
         if (parsed.branchId) setBranchId(parsed.branchId);
         if (parsed.receiptDate) setReceiptDate(parsed.receiptDate);
         if (typeof parsed.receiptNumber === 'string') setReceiptNumber(parsed.receiptNumber.replace(/\D/g, ''));
-        if (typeof parsed.isDelivery === 'boolean') setIsDelivery(parsed.isDelivery);
+        const hasDraftContent = Boolean(
+          parsed.receiptNumber ||
+            parsed.customerId ||
+            parsed.riderId ||
+            parsed.lpoNumber ||
+            parsed.saleComment ||
+            parsed.deliverLater ||
+            (Array.isArray(parsed.cart) && parsed.cart.length > 0),
+        );
+        if (hasDraftContent && typeof parsed.isDelivery === 'boolean') setIsDelivery(parsed.isDelivery);
         if (typeof parsed.deliverLater === 'boolean') {
           setDeliverLater(parsed.deliverLater);
           if (parsed.deliverLater) setIsDelivery(true);
@@ -680,7 +689,7 @@ export function PosWorkspace({
     setCustomer(null);
     setDraftCustomerId(null);
     setLocationId('');
-    setIsDelivery(false);
+    setIsDelivery(true);
     setDeliverLater(false);
     setScheduledDate('');
     setScheduledTime('');
